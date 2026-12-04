@@ -550,21 +550,11 @@ func (t PreviewTargets) Target(ctx context.Context, token string) (*url.URL, err
 }
 
 func (o *Orchestrator) resolve(ctx context.Context, label, token string) (*url.URL, error) {
-	if token == "" {
-		//nolint:nilnil // nothing serves an empty token
-		return nil, nil
-	}
-	list, err := o.client.ContainerList(ctx, client.ContainerListOptions{
-		Filters: make(client.Filters).Add("label", labelManagedBy+"="+managedByValue).Add("label", label+"="+token),
-	})
+	running, err := o.running(ctx, label, token)
 	if err != nil {
-		return nil, apperrors.Internal("docker.listContainers", err)
+		return nil, err
 	}
-	for i := range list.Items {
-		info, err := o.inspect(ctx, list.Items[i].ID)
-		if err != nil || info == nil || info.State == nil || !info.State.Running {
-			continue
-		}
+	for _, info := range running {
 		ip := containerIP(info.NetworkSettings, o.cfg.Network)
 		if ip == "" || !o.reachable(ctx, ip) {
 			continue
@@ -574,6 +564,30 @@ func (o *Orchestrator) resolve(ctx context.Context, label, token string) (*url.U
 	//nolint:nilnil // the activator.SandboxTargets contract: nil means nothing
 	// serves this token, which the broker turns into a hold rather than an error
 	return nil, nil
+}
+
+// running returns the running containers labelled with this token under the
+// given label: the selection a target is resolved from, before the reachability
+// probe. An empty token selects nothing.
+func (o *Orchestrator) running(ctx context.Context, label, token string) ([]*container.InspectResponse, error) {
+	if token == "" {
+		return nil, nil
+	}
+	list, err := o.client.ContainerList(ctx, client.ContainerListOptions{
+		Filters: make(client.Filters).Add("label", labelManagedBy+"="+managedByValue).Add("label", label+"="+token),
+	})
+	if err != nil {
+		return nil, apperrors.Internal("docker.listContainers", err)
+	}
+	var running []*container.InspectResponse
+	for i := range list.Items {
+		info, err := o.inspect(ctx, list.Items[i].ID)
+		if err != nil || info == nil || info.State == nil || !info.State.Running {
+			continue
+		}
+		running = append(running, info)
+	}
+	return running, nil
 }
 
 // reachable reports whether the sidecar's admin /ready answers from here.
