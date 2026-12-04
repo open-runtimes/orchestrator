@@ -47,6 +47,12 @@ type SandboxConfig struct {
 	// s-{token}-{port}.{Domain} for a sandbox's extra ports.
 	Domain string
 	Hold   time.Duration
+	// Preview makes this the public preview data plane: hosts are
+	// p-{previewToken}-{port}.{Domain}, resolved against the preview token, and
+	// a host must name a port. The primary port is the agent, so a preview host
+	// can never reach it: an unported host is refused here, and a port that is
+	// the primary (or undeclared) is refused by the sidecar.
+	Preview bool
 }
 
 // SandboxTargets resolves a capability token to the address serving that
@@ -91,9 +97,17 @@ func NewSandboxProxy(targets SandboxTargets, cfg SandboxConfig, rec Recorder) *S
 	return &SandboxProxy{
 		targets: targets,
 		broker:  newBroker(rec, componentSandboxProxy),
-		addr:    sandbox.Addressing{Domain: cfg.Domain},
+		addr:    addressing(cfg),
 		cfg:     cfg,
 	}
+}
+
+// addressing is the host grammar this proxy reads.
+func addressing(cfg SandboxConfig) sandbox.Addressing {
+	if cfg.Preview {
+		return sandbox.Addressing{Domain: cfg.Domain, Prefix: sandbox.PreviewPrefix}
+	}
+	return sandbox.Addressing{Domain: cfg.Domain}
 }
 
 // PodTargets resolves sandbox tokens from a Kubernetes pod informer.
@@ -154,9 +168,15 @@ func (t *PodTargets) Target(ctx context.Context, token string) (*url.URL, error)
 // that nothing answers there.
 func (a *SandboxProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token, port, ok := a.addr.Resolve(r.Host)
-	if !ok {
+	if !ok || (a.cfg.Preview && port == "") {
 		http.Error(w, "not a sandbox host", http.StatusNotFound)
 		return
+	}
+	if a.cfg.Preview {
+		// Preview hosts serve whatever a sandbox runs, under our domain, to
+		// anyone holding the link. They are throwaway addresses: keep them out
+		// of search indexes.
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	}
 
 	// The port hint is derived from the hostname, never accepted from the
@@ -175,8 +195,8 @@ func (a *SandboxProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // that merely shares the domain must NOT match, which is why the grammar
 // requires the sandbox prefix rather than trimming it.
 func (a *SandboxProxy) Matches(host string) bool {
-	_, _, ok := a.addr.Resolve(host)
-	return ok
+	_, port, ok := a.addr.Resolve(host)
+	return ok && (!a.cfg.Preview || port != "")
 }
 
 // sandboxCapacity adapts one sandbox to the broker's seam: the target is
@@ -190,4 +210,36 @@ type sandboxCapacity struct {
 
 func (c sandboxCapacity) Target(ctx context.Context) (*url.URL, error) {
 	return c.targets.Target(ctx, c.token)
+}
+
+// Claims reports whether this proxy should take the host on a listener shared
+// with another data plane: a host in its grammar whose token has the shape a
+// minted one does. A deployment may declare any host it likes, including one
+// under a sandbox domain, and only a minted token can address a sandbox.
+func (a *SandboxProxy) Claims(host string) bool {
+	token, _, ok := a.addr.Resolve(host)
+	return ok && sandbox.IsToken(token) && a.Matches(host)
+}
+
+// SandboxHosts serves the agent and preview grammars from one listener, which
+// is how the Docker backend runs them: the prefix (s- or p-) picks the proxy,
+// so the two may even share a domain. Preview is nil when previews are off.
+type SandboxHosts struct {
+	Agent   *SandboxProxy
+	Preview *SandboxProxy
+}
+
+// ServeHTTP routes a preview host to the preview proxy and everything else to
+// the agent proxy, which 404s what it does not recognise.
+func (h SandboxHosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.Preview != nil && h.Preview.Claims(r.Host) {
+		h.Preview.ServeHTTP(w, r)
+		return
+	}
+	h.Agent.ServeHTTP(w, r)
+}
+
+// Claims reports whether either grammar takes the host.
+func (h SandboxHosts) Claims(host string) bool {
+	return h.Agent.Claims(host) || (h.Preview != nil && h.Preview.Claims(host))
 }

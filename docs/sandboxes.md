@@ -77,6 +77,7 @@ The response is a **sandbox status**, the same shape every read returns:
 | `status` | string | `creating` \| `ready` \| `failed` \| `deleting` — see [lifecycle](#lifecycle). |
 | `url` | string | The sandbox's address on its primary port. Absent when nothing is serving. |
 | `urls` | object | Every requested port it serves, keyed by port number as a string. |
+| `previewUrls` | object | Public preview addresses of its extra ports, keyed by port number. Never the primary port. Absent without a [preview domain](#preview-urls) or extra ports. |
 | `image`, `cpu`, `memory` | string, number, int | The requested shape it is running in. |
 | `error` | string | Why it failed, when it did. |
 
@@ -279,6 +280,28 @@ Two rules the platform enforces:
 
 Readiness is the primary port's alone: a secondary port that never comes up does not fail the sandbox, and traffic to it counts as activity for the [idle timeout](#lifecycle) like any other request. `8000` and `8001` belong to the sidecar and are refused.
 
+### Preview URLs
+
+`urls` are agent-side addresses: they share the sandbox's capability token, so anyone holding `s-{token}-5173` can strip the port and reach `/execute`. They are for whoever drives the sandbox, not for sharing.
+
+To share a dev server, configure a **preview domain** (`SANDBOX_PREVIEW_DOMAIN`, chart `sandbox.preview.domain`). Every sandbox is then also given a second, independent 128-bit **preview token**, and each extra port gets a public address under it:
+
+```json
+{
+  "url": "http://s-9f3c1a04b7e28d65f1024c8ba3e7d95f.sandboxes.internal",
+  "previewUrls": {
+    "5173": "https://p-0b6d2e1f9a8c7d3e4f5a6b7c8d9e0f1a-5173.preview.example.com"
+  }
+}
+```
+
+- **A preview URL never reaches the agent.** The proxy serves preview hosts on a listener of its own (`PREVIEW_PORT`, default 8082) behind its own route. That listener resolves only `p-` hosts, only against the preview token, and only hosts that name a port; the sidecar then refuses any port the claim did not declare, which the primary never is. An agent host sent to it, or the agent token spelled as a preview token, is `404`.
+- **Nothing about the agent URL can be derived from it.** The two tokens are minted separately and live on separate pod labels.
+- **It is still a capability for what the port serves.** Anyone with the link reaches that dev server, so treat it like any unlisted link. Responses carry `X-Robots-Tag: noindex, nofollow`, and `DELETE` kills it with the pod.
+- **Put it on a domain of its own.** It serves arbitrary sandbox content to the public, so it should not share a registrable domain (or cookies) with anything you run.
+
+Traffic on a preview URL counts as activity for the idle timeout, like any other request.
+
 WebSocket traffic (terminals, LSP) upgrades cleanly through the proxy. Create those sandboxes with `"timeoutSeconds": 0` — the per-request bound applies to an upgraded connection like any other request, so at the default it would cut the session after five minutes. `0` removes the bound for that sandbox. The same bound decides how long a rolling restart waits for that session before giving up on it, capped by the pod's `PROXY_MAX_DRAIN_SECONDS`.
 
 ## Persistence
@@ -471,6 +494,7 @@ Sandboxes also run on the Docker development backend, so you can build against t
 # docker-compose / env for the sandboxes service
 ORCHESTRATOR_BACKEND: docker
 SANDBOX_DOMAIN: sandboxes.test   # the domain sandbox URLs are minted under
+SANDBOX_PREVIEW_DOMAIN: sandboxes.test # optional: preview URLs on the same listener; the p- prefix tells them apart
 SANDBOX_POOLS_JSON: '[{"id":"py","image":"node:22-slim","port":3000,"cpu":1,"memory":512}]' # optional; Kubernetes only
 DOCKER_NETWORK: orchestrator   # recommended: keeps sandboxes off the default bridge
 ```
@@ -542,6 +566,8 @@ s-9f3c…95f.sandboxes.example.com    # unguessable, the capability
 The token is also the routing key: warm pods are labelled with it on claim, so the proxy's lookup stays as cheap as keying on the id would have been. It lives only as that label — never in an annotation, a log line, or an event payload — so `DELETE` invalidates it along with the pod, and a leaked URL is dead on teardown.
 
 One module renders that hostname and reads it back (`internal/sandbox`, `Addressing`), so the writer cannot drift from the reader, and the `s-` prefix is an enforced invariant rather than a convention: a host that merely shares the domain is not a sandbox and is not resolved as one.
+
+[Preview URLs](#preview-urls) are the first step toward that: a second token, on a second listener, that can only reach declared extra ports, so the address that is meant to be shared is never the one that runs code.
 
 Proxy authentication — a per-sandbox bearer token the proxy requires — remains the stronger answer and stays open. It decouples addressability from authorization outright, and the proxy is the right place for it since it is already the only thing on the path. Worth doing if sandboxes ever hold tenant data.
 

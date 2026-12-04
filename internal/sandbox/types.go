@@ -74,6 +74,11 @@ type Request struct {
 	// Token is the capability the sandbox's hostname carries — minted by the
 	// service, never accepted from or echoed back into a request body.
 	Token string `json:"-"`
+	// PreviewToken addresses the sandbox's extra ports on the public preview
+	// domain, and nothing else: it never reaches the primary port (the agent).
+	// Minted by the service alongside Token and independent of it, so a shared
+	// preview URL reveals nothing about the agent's.
+	PreviewToken string `json:"-"`
 }
 
 // Shape is the pod this request describes. The fields below are exactly those
@@ -147,6 +152,11 @@ type Status struct {
 	// (including the primary). Present so callers never build a hostname
 	// themselves — the token in it is not derivable from the id.
 	URLs map[string]string `json:"urls,omitempty"`
+	// PreviewURLs addresses the sandbox's extra ports on the public preview
+	// domain, keyed by port number. Never the primary port: these are meant to
+	// be shared, and the agent is not. Absent when no preview domain is
+	// configured or the sandbox declared no extra ports.
+	PreviewURLs map[string]string `json:"previewUrls,omitempty"`
 	// Image, CPU and Memory are the shape the sandbox is running in — read
 	// back off the pool it was claimed from, or off the request that built its
 	// pod. A caller that did not create this sandbox, or has forgotten what it

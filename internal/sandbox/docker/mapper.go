@@ -21,7 +21,10 @@ const (
 	// labelToken carries the capability token the edge routes by. It is the
 	// credential, so it lives on the sandbox's own objects and dies with them.
 	labelToken = "sandbox.token"
-	labelPool  = "sandbox.pool"
+	// labelPreviewToken carries the token preview hosts route by: declared
+	// extra ports only, never the agent.
+	labelPreviewToken = "sandbox.preview-token"
+	labelPool         = "sandbox.pool"
 
 	managedByValue = "sandbox-service"
 
@@ -59,6 +62,8 @@ func volumeLabels(req *sandbox.Request, spec string) map[string]string {
 		labelPool:      req.Pool,
 		labelToken:     req.Token,
 		labelSpec:      spec,
+
+		labelPreviewToken: req.PreviewToken,
 	}
 }
 

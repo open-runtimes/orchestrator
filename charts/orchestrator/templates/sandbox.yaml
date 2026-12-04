@@ -8,6 +8,10 @@
 {{- $p := dict "root" . "component" "sandbox-proxy" "values" .Values.sandbox.proxy }}
 {{- $ns := include "orchestrator.planeNamespace" (dict "root" . "plane" "sandbox") }}
 {{- $domain := required "sandbox.domain is required (the wildcard domain sandboxes are addressed at)" .Values.sandbox.domain }}
+{{- $preview := .Values.sandbox.preview.domain }}
+{{- if and $preview (not .Values.sandbox.proxy.enabled) }}
+{{- fail "sandbox.preview.domain requires sandbox.proxy.enabled: the proxy serves the preview listener" }}
+{{- end }}
 {{ include "orchestrator.component" (merge (dict
   "container" "sandbox-service"
   "ports" (list (dict "name" "service" "port" .Values.sandbox.service.port) (dict "name" "internal" "port" 8082))
@@ -29,7 +33,7 @@ every path on the data port belongs to the sandbox.
 ---
 {{ include "orchestrator.component" (merge (dict
   "container" "sandbox-proxy"
-  "ports" (list (dict "name" "service" "port" .Values.sandbox.proxy.service.port) (dict "name" "mgmt" "port" 8080))
+  "ports" (concat (list (dict "name" "service" "port" .Values.sandbox.proxy.service.port) (dict "name" "mgmt" "port" 8080)) (ternary (list (dict "name" "preview" "port" .Values.sandbox.preview.port)) (list) (not (empty $preview))))
   "probe" (dict "port" "mgmt" "readiness" "/healthz" "liveness" "/healthz")
   "env" (include "orchestrator.sandboxProxyEnv" .)) $p) }}
 {{- include "orchestrator.rbac" (merge (dict "namespace" $ns "name" (include "orchestrator.componentName" $p) "rules" "- apiGroups: [\"\"]\n  resources: [\"pods\"]\n  verbs: [\"get\", \"list\", \"watch\"]") $p) }}
@@ -55,6 +59,32 @@ spec:
         - name: {{ include "orchestrator.componentName" $p }}
           port: {{ .Values.sandbox.proxy.service.port }}
 {{- end }}
+{{- if and $preview .Values.sandbox.preview.httpRoute.enabled }}
+---
+# The public route: preview hosts only, to the proxy's preview port. It never
+# reaches the agent listener above, whatever host a client sends.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "orchestrator.componentName" $c }}-preview
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orchestrator.labels" $p | nindent 4 }}
+spec:
+  parentRefs:
+    {{- with .Values.sandbox.preview.httpRoute.parentRefs }}
+    {{- toYaml . | nindent 4 }}
+    {{- else }}
+    - name: {{ include "orchestrator.gatewayName" . }}
+      namespace: {{ include "orchestrator.gatewayNamespace" . }}
+    {{- end }}
+  hostnames:
+    - {{ printf "*.%s" $preview | quote }}
+  rules:
+    - backendRefs:
+        - name: {{ include "orchestrator.componentName" $p }}
+          port: {{ .Values.sandbox.preview.port }}
+{{- end }}
 {{- end }}
 {{- end }}
 
@@ -68,6 +98,12 @@ spec:
   value: {{ .Values.sandbox.domain | quote }}
 - name: SANDBOX_SCHEME
   value: {{ .Values.sandbox.scheme | quote }}
+{{- with .Values.sandbox.preview.domain }}
+- name: SANDBOX_PREVIEW_DOMAIN
+  value: {{ . | quote }}
+- name: SANDBOX_PREVIEW_SCHEME
+  value: {{ $.Values.sandbox.preview.scheme | quote }}
+{{- end }}
 {{- with .Values.sandbox.pools }}
 - name: SANDBOX_POOLS_JSON
   value: {{ toJson . | quote }}
@@ -93,6 +129,12 @@ spec:
   value: {{ .Values.sandbox.domain | quote }}
 - name: SANDBOX_HOLD_SECONDS
   value: {{ .Values.sandbox.proxy.holdSeconds | quote }}
+{{- with .Values.sandbox.preview.domain }}
+- name: SANDBOX_PREVIEW_DOMAIN
+  value: {{ . | quote }}
+- name: PREVIEW_PORT
+  value: {{ $.Values.sandbox.preview.port | quote }}
+{{- end }}
 {{- end -}}
 
 {{- define "orchestrator.sandboxRules" -}}

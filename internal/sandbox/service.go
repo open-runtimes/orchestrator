@@ -89,6 +89,14 @@ func (s *Service) Create(ctx context.Context, req *Request) (*Status, error) {
 		return nil, apperrors.Internal("sandbox.mintToken", err)
 	}
 	req.Token = token
+	// A second, independent token for the public preview hosts. Minted for
+	// every sandbox, cheap as it is, so one created without a preview domain
+	// configured still carries one if the domain is added while it runs.
+	previewToken, err := mintToken()
+	if err != nil {
+		return nil, apperrors.Internal("sandbox.mintToken", err)
+	}
+	req.PreviewToken = previewToken
 
 	// The sandbox's URL is a secret, so it is never logged — the id is.
 	logger := slog.With("poolId", req.Pool, "sandboxId", req.ID)

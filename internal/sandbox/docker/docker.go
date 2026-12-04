@@ -51,6 +51,8 @@ type Orchestrator struct {
 	cfg    Config
 	addr   sandbox.Addressing
 	stop   context.CancelFunc
+	// preview renders the public preview URLs; a zero Domain renders none.
+	preview sandbox.Addressing
 
 	// now and tick are shrunk (and frozen) by tests.
 	now  func() time.Time
@@ -70,6 +72,8 @@ func NewOrchestrator(_ context.Context, cfg Config) (*Orchestrator, error) {
 		addr:   cfg.addressing(),
 		now:    time.Now,
 		tick:   reapTick,
+
+		preview: cfg.previewAddressing(),
 	}, nil
 }
 
@@ -183,6 +187,9 @@ func (o *Orchestrator) awaitServing(ctx context.Context, p *pool.Spec, req *sand
 		PoolID: req.Pool,
 		URL:    o.addr.URL(req.Token),
 		URLs:   o.addr.URLs(req.Token, p.Port, req.Ports),
+
+		PreviewURLs: o.preview.PortURLs(req.PreviewToken, req.Ports),
+
 		Image:  p.Image,
 		CPU:    p.CPU,
 		Memory: p.Memory,
@@ -406,6 +413,9 @@ func (o *Orchestrator) startWorker(ctx context.Context, p *pool.Spec, req *sandb
 func (o *Orchestrator) startProxy(ctx context.Context, p *pool.Spec, req *sandbox.Request, workerIP string) error {
 	labels := containerLabels(req.ID, typeProxy)
 	labels[labelToken] = req.Token
+	if req.PreviewToken != "" {
+		labels[labelPreviewToken] = req.PreviewToken
+	}
 
 	env := []string{
 		workload.EnvTarget + "=" + net.JoinHostPort(workerIP, strconv.Itoa(p.Port)),
@@ -498,6 +508,7 @@ func (o *Orchestrator) statusFrom(ctx context.Context, labels map[string]string)
 		status.URL = o.addr.URL(token)
 		status.URLs = o.addr.URLs(token, primary, spec.Ports)
 	}
+	status.PreviewURLs = o.preview.PortURLs(labels[labelPreviewToken], spec.Ports)
 	// Recorded at create, so this describes the pod that is running rather than
 	// whatever its pool says today — the pool may have been re-imaged or removed
 	// since. Absent for a sandbox created before the shape was recorded.
@@ -522,8 +533,29 @@ func (o *Orchestrator) statusFrom(ctx context.Context, labels map[string]string)
 // is what the caller wants instead of an immediate 502. The Kubernetes edge
 // probes for the same reason, one layer down.
 func (o *Orchestrator) Target(ctx context.Context, token string) (*url.URL, error) {
+	return o.resolve(ctx, labelToken, token)
+}
+
+// PreviewTargets resolves preview tokens instead: the seam the preview hosts
+// are served through. The proxy it hands back to is the same sidecar, which
+// refuses any port the claim did not declare.
+func (o *Orchestrator) PreviewTargets() PreviewTargets { return PreviewTargets{o: o} }
+
+// PreviewTargets is the activator.SandboxTargets that resolves preview tokens.
+type PreviewTargets struct{ o *Orchestrator }
+
+// Target resolves a preview token to the sandbox's proxy address.
+func (t PreviewTargets) Target(ctx context.Context, token string) (*url.URL, error) {
+	return t.o.resolve(ctx, labelPreviewToken, token)
+}
+
+func (o *Orchestrator) resolve(ctx context.Context, label, token string) (*url.URL, error) {
+	if token == "" {
+		//nolint:nilnil // nothing serves an empty token
+		return nil, nil
+	}
 	list, err := o.client.ContainerList(ctx, client.ContainerListOptions{
-		Filters: make(client.Filters).Add("label", labelManagedBy+"="+managedByValue).Add("label", labelToken+"="+token),
+		Filters: make(client.Filters).Add("label", labelManagedBy+"="+managedByValue).Add("label", label+"="+token),
 	})
 	if err != nil {
 		return nil, apperrors.Internal("docker.listContainers", err)

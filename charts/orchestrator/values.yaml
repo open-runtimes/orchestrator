@@ -445,6 +445,25 @@ sandbox:
   domain: ""
   # Scheme handed back in sandbox URLs (https where the gateway terminates TLS).
   scheme: http
+  # Public preview URLs for a sandbox's declared extra ports:
+  # p-{previewToken}-{port}.{domain}. Served by the sandbox proxy on its own
+  # port, resolved against a second token that never reaches the primary port
+  # (the agent), so a shared preview link is not a shell. Needs proxy.enabled.
+  preview:
+    # Empty disables previews: no preview URLs, no preview listener. Use a
+    # registrable domain of its own (ideally on the Public Suffix List): it
+    # serves whatever sandboxes run, to anyone holding the link.
+    domain: ""
+    # Scheme handed back in preview URLs.
+    scheme: https
+    # The proxy's preview listener port.
+    port: 8082
+    # One wildcard HTTPRoute for *.{preview.domain}.
+    httpRoute:
+      enabled: true
+      # Gateways to attach it to. Empty = the chart's gateway; point it at a
+      # public one, with a wildcard certificate for the domain.
+      parentRefs: []
   # Operator-only warm sandbox shapes, matched transparently against complete
   # requests: {id, image, port, cpu, memory, size, runtimeClass, mounts}.
   # Untrusted code is the expected workload, so set runtimeClass: gvisor (or

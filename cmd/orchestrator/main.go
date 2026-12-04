@@ -132,8 +132,9 @@ func main() {
 		slog.Warn("API authentication disabled (including the internal artifact endpoint) - no API_KEY configured")
 	}
 
-	// One data listener carries both data planes: sandbox hosts (s-{token}.…)
-	// go to the sandbox proxy, everything else to the deployments activator.
+	// One data listener carries both data planes: sandbox hosts (s-{token}.…, and
+	// p-{previewToken}-{port}.… when SANDBOX_PREVIEW_DOMAIN is set) go to the
+	// sandbox proxy, everything else to the deployments activator.
 	// It keeps a sandbox URL and a deployment URL on the same port a developer
 	// already published.
 	//
@@ -143,11 +144,10 @@ func main() {
 	// that check "s-foo.sandbox.localhost" is swallowed here and 404s on its
 	// own URL — the gateway gives the specific host precedence over a wildcard,
 	// and this listener has to make the same call.
-	sandboxHosts := sandbox.Addressing{Domain: sandboxDomain}
 	dataServer := &http.Server{
 		Addr: ":" + config.GetEnv("DATA_PORT", "8081"),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if token, _, ok := sandboxHosts.Resolve(r.Host); ok && sandbox.IsToken(token) {
+			if sandboxes.proxy.Claims(r.Host) {
 				sandboxes.proxy.ServeHTTP(w, r)
 				return
 			}
@@ -256,7 +256,7 @@ func startDeployments(ctx context.Context, domain string, queue dispatcher.Queue
 type sandboxesPlane struct {
 	orchestrator sandbox.Orchestrator
 	service      *sandbox.Service
-	proxy        *activator.SandboxProxy
+	proxy        activator.SandboxHosts
 }
 
 func startSandboxes(ctx context.Context, domain string, metrics *observability.Metrics) (*sandboxesPlane, error) {
@@ -278,10 +278,16 @@ func startSandboxes(ctx context.Context, domain string, metrics *observability.M
 		return nil, err
 	}
 
-	proxy := activator.NewSandboxProxy(orchestrator, activator.SandboxConfig{
+	hold := time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second
+	proxy := activator.SandboxHosts{Agent: activator.NewSandboxProxy(orchestrator, activator.SandboxConfig{
 		Domain: domain,
-		Hold:   time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second,
-	}, metrics)
+		Hold:   hold,
+	}, metrics)}
+	if cfg.PreviewDomain != "" {
+		proxy.Preview = activator.NewSandboxProxy(orchestrator.PreviewTargets(), activator.SandboxConfig{
+			Domain: cfg.PreviewDomain, Hold: hold, Preview: true,
+		}, metrics)
+	}
 
 	return &sandboxesPlane{
 		orchestrator: orchestrator,
