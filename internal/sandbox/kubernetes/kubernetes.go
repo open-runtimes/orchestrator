@@ -36,6 +36,10 @@ const (
 	// credential, so it lives only here — never in an annotation, a log line,
 	// or an event payload — and dies with the pod on teardown.
 	LabelToken = "sandbox.token"
+	// LabelPreviewToken carries the token the preview listener routes by. It
+	// reaches only declared extra ports, never the agent, but it is still a
+	// credential for whatever those ports serve: same rules as LabelToken.
+	LabelPreviewToken = "sandbox.preview-token"
 
 	AnnotationSpec = "sandbox.spec"
 
@@ -60,6 +64,8 @@ type Orchestrator struct {
 	warm   *warm.Manager
 	cfg    Config
 	addr   sandbox.Addressing
+	// preview renders the public preview URLs; a zero Domain renders none.
+	preview sandbox.Addressing
 }
 
 // NewOrchestrator creates a Kubernetes sandbox orchestrator.
@@ -87,6 +93,8 @@ func wireOrchestrator(cs kubernetes.Interface, cfg Config, tune func(*warm.Confi
 		warm:   warm.New(cs, cfg.Pools, warmCfg),
 		cfg:    cfg,
 		addr:   cfg.addressing(),
+
+		preview: cfg.previewAddressing(),
 	}
 }
 
@@ -132,7 +140,7 @@ func (o *Orchestrator) Create(ctx context.Context, req *sandbox.Request) (*sandb
 	var err error
 	binding := warm.Binding{
 		Spec:   req.Recorded(shape),
-		Labels: map[string]string{LabelToken: req.Token},
+		Labels: tokenLabels(req),
 	}
 	if p == nil {
 		pod, err = o.warm.CreateClaimed(ctx, &shape, req.ID, claimRequest(&shape, req), binding)
@@ -160,6 +168,17 @@ func (o *Orchestrator) Create(ctx context.Context, req *sandbox.Request) (*sandb
 	return o.awaitServing(ctx, &shape, req, pod)
 }
 
+// tokenLabels stamps a claimed pod with the tokens the proxies route by. A
+// request with no preview token (a caller that bypasses the service) gets no
+// preview label, so nothing can address it publicly.
+func tokenLabels(req *sandbox.Request) map[string]string {
+	labels := map[string]string{LabelToken: req.Token}
+	if req.PreviewToken != "" {
+		labels[LabelPreviewToken] = req.PreviewToken
+	}
+	return labels
+}
+
 // claimRequest maps the sandbox onto the sidecar claim protocol. The command
 // falls back from the request to the pool to the installed agent — so the usual
 // case is that nobody names one, and the image serves the contract by running
@@ -185,6 +204,9 @@ func (o *Orchestrator) awaitServing(ctx context.Context, p *pool.Spec, req *sand
 		PoolID: req.Pool,
 		URL:    o.addr.URL(req.Token),
 		URLs:   o.addr.URLs(req.Token, p.Port, req.Ports),
+
+		PreviewURLs: o.preview.PortURLs(req.PreviewToken, req.Ports),
+
 		Image:  p.Image,
 		CPU:    p.CPU,
 		Memory: p.Memory,
@@ -258,6 +280,7 @@ func (o *Orchestrator) statusFromPod(pod *corev1.Pod) sandbox.Status {
 	if spec.Port > 0 {
 		status.URLs = o.addr.URLs(token, spec.Port, spec.Ports)
 	}
+	status.PreviewURLs = o.preview.PortURLs(pod.Labels[LabelPreviewToken], spec.Ports)
 	// Recorded at create, so this describes the pod that is running rather than
 	// whatever its pool says today — the pool may have been re-imaged or removed
 	// since. Absent for a sandbox created before the shape was recorded.

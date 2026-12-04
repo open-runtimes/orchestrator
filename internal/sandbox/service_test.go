@@ -102,6 +102,24 @@ func TestCreate_MintsAnUnguessableTokenIndependentOfTheID(t *testing.T) {
 	}
 }
 
+// The preview token is a second, independent capability: a shared preview URL
+// must reveal nothing the agent URL could be rebuilt from.
+func TestCreate_MintsASeparatePreviewToken(t *testing.T) {
+	t.Parallel()
+	svc, orch := testService()
+
+	if _, err := svc.Create(context.Background(), standardRequest()); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	preview := orch.last.PreviewToken
+	if !IsToken(preview) {
+		t.Errorf("preview token: want %d lowercase hex chars, got %q", 2*tokenBytes, preview)
+	}
+	if preview == orch.last.Token {
+		t.Error("the preview token must not be the agent token")
+	}
+}
+
 func TestCreate_GeneratesIDWhenAbsent(t *testing.T) {
 	t.Parallel()
 	svc, orch := testService()

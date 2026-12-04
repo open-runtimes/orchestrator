@@ -160,6 +160,8 @@ None of them, with the node mount agent enabled (below). Without it, the last ro
 
 **The node mount agent moves that privilege out of the pod** ([design](design/node-mount-agent.md)). With `mountAgent.enabled: true`, a DaemonSet serves each mounting pod's workspace as a CSI inline volume and performs its mounts from the node; the pod's sidecar stays unprivileged and asks the agent over HTTP with a token minted for that pod. Every replica of a revision and every warm pod gets a token of its own. Same artifact API, same mount layout, no measurable latency. The agent itself runs privileged on the host network, and its API is reachable on every node's IP: the per-pod token is the boundary, and only pods in the namespaces of the enabled planes (the job namespace with `jobs`, the workload namespace with `deployments` or `sandbox`) may use its driver, so treat the agent as node infrastructure. It must run on every node a mounting pod can land on, or that pod sits in `ContainerCreating`: by default it tolerates every workload toleration and runs on every node, so set `mountAgent.nodeSelector`/`tolerations` only to narrow that. Switching the agent on or off replaces mounting pools' warm pods, but a revision keeps the pod template it was minted with, so redeploy revisions that mount afterwards. Docker backends are unaffected.
 
+**Preview URLs** (`sandbox.preview.domain`) put a sandbox's declared extra ports on the internet as `p-{previewToken}-{port}.{domain}`. The proxy serves them on a separate listener (`sandbox.preview.port`, default 8082) behind a separate wildcard `HTTPRoute`; point `sandbox.preview.httpRoute.parentRefs` at a public Gateway with a wildcard certificate for the domain, and keep the agent route (`sandbox.domain`) private. The preview listener resolves a second token and never reaches a sandbox's primary port, so exposing it does not expose the agent. Use a registrable domain of its own for it. See [preview URLs](sandboxes.md#preview-urls).
+
 **A sandbox URL is a credential.** Its hostname carries a 128-bit token, and reaching it is enough to run code inside the sandbox — so terminate TLS at the gateway (`sandbox.scheme: https`), and keep sandbox URLs out of access logs you would not treat as secrets.
 
 ## Configuration reference
@@ -188,6 +190,9 @@ The most consequential values (see `charts/orchestrator/values.yaml` for the ful
 | `deployments.pools`, `sandbox.pools` | `[]` | Warm pool declarations (above) |
 | `deployments.limitRange.enabled` | `false` | Default requests for unspecified containers |
 | `sandbox.domain` | `""` | Wildcard domain sandboxes are addressed at (required) |
+| `sandbox.preview.domain` | `""` | Public wildcard domain for preview URLs of extra ports; empty disables previews |
+| `sandbox.preview.port` | `8082` | The sandbox proxy's preview listener |
+| `sandbox.preview.httpRoute.parentRefs` | `[]` | Gateways the preview route attaches to; empty = the chart's |
 | `poolController.enabled` | `true` | Run warm-pod inventory for every enabled plane (also cleans removed pools) |
 | `terminationGracePeriodSeconds` | `60` | Control-plane pod shutdown budget, including the final OTLP flush |
 | `podSecurityContext`, `securityContext` | non-root, `RuntimeDefault`, read-only, no capabilities | Every control-plane pod and container; `<component>.podSecurityContext` / `.securityContext` replace them |

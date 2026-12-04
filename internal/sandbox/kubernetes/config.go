@@ -73,6 +73,14 @@ type Config struct {
 	// Scheme is the URL scheme handed back to callers (https where the gateway
 	// terminates TLS).
 	Scheme string
+	// PreviewDomain is the public wildcard domain a sandbox's extra ports are
+	// shared at: p-{previewToken}-{port}.{PreviewDomain}, served by the sandbox
+	// proxy's preview listener behind its own route. Empty disables previews:
+	// no preview URLs are handed out.
+	PreviewDomain string
+	// PreviewScheme is the scheme preview URLs carry (https by default: they
+	// are public, behind a gateway that terminates TLS).
+	PreviewScheme string
 
 	OrphanTTL time.Duration // discard claimed-but-unlabeled pods (crashed mid-claim) after this
 
@@ -123,6 +131,8 @@ func LoadConfigFromEnv() (Config, error) {
 		AgentImage:    config.GetEnv("SANDBOX_AGENT_IMAGE", sandbox.AgentImage),
 		SandboxDomain: config.GetEnv("SANDBOX_DOMAIN", defaultSandboxDomain),
 		Scheme:        config.GetEnv("SANDBOX_SCHEME", "http"),
+		PreviewDomain: config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""),
+		PreviewScheme: config.GetEnv("SANDBOX_PREVIEW_SCHEME", "https"),
 		OrphanTTL:     config.GetDurationEnv("SANDBOX_ORPHAN_TTL", defaultOrphanTTL),
 
 		LeaderElection: kube.LeaderElectionConfig{
@@ -152,6 +162,9 @@ func (c *Config) applyDefaults() {
 	if c.Scheme == "" {
 		c.Scheme = "http"
 	}
+	if c.PreviewScheme == "" {
+		c.PreviewScheme = "https"
+	}
 	if c.OrphanTTL <= 0 {
 		c.OrphanTTL = defaultOrphanTTL
 	}
@@ -167,6 +180,12 @@ func (c *Config) applyDefaults() {
 // these URLs and is what the sandbox proxy reads them back with.
 func (c *Config) addressing() sandbox.Addressing {
 	return sandbox.Addressing{Domain: c.SandboxDomain, Scheme: c.Scheme}
+}
+
+// previewAddressing is the public preview grammar. A zero Domain renders no
+// URLs, which is how an unconfigured preview domain stays off.
+func (c *Config) previewAddressing() sandbox.Addressing {
+	return sandbox.Addressing{Domain: c.PreviewDomain, Scheme: c.PreviewScheme, Prefix: sandbox.PreviewPrefix}
 }
 
 // warmConfig projects the sandbox config onto the warm-pool manager's.

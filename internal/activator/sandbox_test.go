@@ -292,3 +292,97 @@ func TestSandboxEdge_DeletedSandboxIsUnreachableWhileTerminating(t *testing.T) {
 		t.Errorf("a terminating sandbox must not serve: got %d, want 503", rec.Code)
 	}
 }
+
+const testPreviewLabel = "sandbox.preview-token"
+
+// newTestPreviewProxy wires the preview listener the way cmd/sandbox-proxy
+// does: its own resolver, keyed on the preview token label.
+func newTestPreviewProxy(t *testing.T, opts sandboxOpts, objs ...runtime.Object) *SandboxProxy {
+	t.Helper()
+	targets := NewPodTargets(fake.NewClientset(objs...), PodTargetsConfig{
+		Namespace:  testRevisionNamespace,
+		ManagedBy:  revisionManagedByValue,
+		TokenLabel: testPreviewLabel,
+		ProxyPort:  opts.proxyPort,
+		AdminPort:  opts.adminPort,
+	})
+	if err := targets.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return NewSandboxProxy(targets, SandboxConfig{Domain: testSandboxDomain, Hold: opts.hold, Preview: true}, nil)
+}
+
+const testPreviewToken = "0b6d2e1f9a8c7d3e4f5a6b7c8d9e0f1a"
+
+func previewPod(ip string) *corev1.Pod {
+	pod := sandboxPod(testToken, "sbx-1", ip, true)
+	pod.Labels[testPreviewLabel] = testPreviewToken
+	return pod
+}
+
+// A preview host reaches the extra port it names, under the preview token,
+// and is kept out of search indexes.
+func TestSandboxPreview_ForwardsNamedPort(t *testing.T) {
+	var hints []string
+	ip, port := revisionBackend(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hints = append(hints, r.Header.Get(workload.HeaderPort))
+		w.WriteHeader(http.StatusOK)
+	}))
+	act := newTestPreviewProxy(t, sandboxOpts{proxyPort: port, adminPort: port, hold: time.Second}, previewPod(ip))
+
+	rec := httptest.NewRecorder()
+	act.ServeHTTP(rec, sandboxRequest(t, "p-"+testPreviewToken+"-5173."+testSandboxDomain))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if len(hints) != 1 || hints[0] != "5173" {
+		t.Errorf("port hint: got %q", hints)
+	}
+	if got := rec.Header().Get("X-Robots-Tag"); got == "" {
+		t.Error("preview responses must carry X-Robots-Tag")
+	}
+}
+
+// The preview listener never reaches the agent: a host with no port (which
+// would be the primary port) is refused, as is any agent-grammar host, and
+// the agent token does not resolve as a preview token.
+func TestSandboxPreview_NeverReachesTheAgent(t *testing.T) {
+	ip, port := revisionBackend(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the sandbox must not be reached")
+		w.WriteHeader(http.StatusOK)
+	}))
+	act := newTestPreviewProxy(t, sandboxOpts{proxyPort: port, adminPort: port, hold: 50 * time.Millisecond}, previewPod(ip))
+
+	for _, host := range []string{
+		"p-" + testPreviewToken + "." + testSandboxDomain, // no port: the primary
+		"s-" + testToken + "." + testSandboxDomain,        // the agent host
+		"s-" + testToken + "-5173." + testSandboxDomain,   // agent grammar, extra port
+		"p-" + testToken + "-5173." + testSandboxDomain,   // the agent token as a preview token
+	} {
+		rec := httptest.NewRecorder()
+		act.ServeHTTP(rec, sandboxRequest(t, host))
+		if rec.Code == http.StatusOK {
+			t.Errorf("host %q: got 200, want refused", host)
+		}
+	}
+}
+
+// One Docker listener serves both grammars; the prefix picks the proxy.
+func TestSandboxHosts_PrefixPicksTheProxy(t *testing.T) {
+	agent := NewSandboxProxy(nil, SandboxConfig{Domain: testSandboxDomain}, nil)
+	preview := NewSandboxProxy(nil, SandboxConfig{Domain: testSandboxDomain, Preview: true}, nil)
+	hosts := SandboxHosts{Agent: agent, Preview: preview}
+
+	if !preview.Claims("p-"+testPreviewToken+"-5173."+testSandboxDomain) || agent.Claims("p-"+testPreviewToken+"-5173."+testSandboxDomain) {
+		t.Error("a preview host belongs to the preview proxy only")
+	}
+	if preview.Claims("p-" + testPreviewToken + "." + testSandboxDomain) {
+		t.Error("an unported preview host must not be claimed")
+	}
+	if !hosts.Claims("s-"+testToken+"."+testSandboxDomain) || !hosts.Claims("p-"+testPreviewToken+"-3000."+testSandboxDomain) {
+		t.Error("the listener must claim both grammars")
+	}
+	if (SandboxHosts{Agent: agent}).Claims("p-" + testPreviewToken + "-5173." + testSandboxDomain) {
+		t.Error("with previews off, preview hosts are not claimed")
+	}
+}

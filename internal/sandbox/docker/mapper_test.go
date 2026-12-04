@@ -30,11 +30,15 @@ func TestAddressing_DataPortRidesInTheURL(t *testing.T) {
 
 func TestVolumeLabels_CarryTheSandbox(t *testing.T) {
 	t.Parallel()
-	req := &sandbox.Request{ID: "agent", Pool: "py", Token: "tok", Ports: []int{5173}}
+	req := &sandbox.Request{ID: "agent", Pool: "py", Token: "tok", PreviewToken: "ptok", Ports: []int{5173}}
 	labels := volumeLabels(req, `{"id":"agent","ports":[5173]}`)
 
 	if labels[labelID] != "agent" || labels[labelPool] != "py" || labels[labelToken] != "tok" {
 		t.Errorf("labels: got %v", labels)
+	}
+	// Status reconstruction renders preview URLs from this label.
+	if labels[labelPreviewToken] != "ptok" {
+		t.Errorf("preview token label: got %v", labels)
 	}
 	// The volume is the identity anchor: its spec label must reconstruct the
 	// sandbox after a restart, extra ports included.

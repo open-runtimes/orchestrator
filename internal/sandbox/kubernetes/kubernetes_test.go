@@ -149,9 +149,11 @@ func podGone(t *testing.T, cs *fake.Clientset, name string) bool {
 	return apierrors.IsNotFound(err)
 }
 
+const testPreviewToken = "0b6d2e1f9a8c7d3e4f5a6b7c8d9e0f1a"
+
 func request(id string) *sandbox.Request {
 	return &sandbox.Request{ID: id, Pool: "py", Image: "node:22-slim", Port: 3000,
-		Token: "9f3c1a04b7e28d65f1024c8ba3e7d95f", TimeoutSeconds: new(300)}
+		Token: "9f3c1a04b7e28d65f1024c8ba3e7d95f", PreviewToken: testPreviewToken, TimeoutSeconds: new(300)}
 }
 
 func TestCreate_ClaimsAndStampsTheToken(t *testing.T) {
@@ -635,5 +637,60 @@ func TestCreate_DiscardsThePodWhenTheCallerGoesAwayMidReadiness(t *testing.T) {
 	}
 	if len(pods.Items) != 0 {
 		t.Errorf("the claimed pod must be torn down, got %d still running", len(pods.Items))
+	}
+}
+
+// With a preview domain configured, every extra port gets a public preview URL
+// under the preview token, and the primary port (the agent) gets none.
+func TestCreate_PreviewURLsCoverExtraPortsOnly(t *testing.T) {
+	t.Parallel()
+	o, cs, _ := newTestOrchestrator(t, testPool("py"))
+	o.preview = (&Config{PreviewDomain: "preview.example.com", PreviewScheme: "https"}).previewAddressing()
+	addPod(t, cs, warmPodFixture(o, "py", "sbx-py-aaaaa", "10.0.0.1"))
+
+	req := request("agent")
+	req.Ports = []int{5173}
+	status, err := o.Create(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	want := map[string]string{"5173": "https://p-" + testPreviewToken + "-5173.preview.example.com"}
+	if len(status.PreviewURLs) != 1 || status.PreviewURLs["5173"] != want["5173"] {
+		t.Errorf("previewUrls: want %v, got %v", want, status.PreviewURLs)
+	}
+	for _, url := range status.PreviewURLs {
+		if strings.Contains(url, req.Token) {
+			t.Errorf("a preview URL must not carry the agent token: %s", url)
+		}
+	}
+	if pod := getPod(t, cs, "sbx-py-aaaaa"); pod.Labels[LabelPreviewToken] != testPreviewToken {
+		t.Errorf("preview token label (the preview listener's routing key): got %v", pod.Labels)
+	}
+
+	// Reconstructed from the pod, not memory.
+	reread, err := o.Status(t.Context(), "agent")
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if reread.PreviewURLs["5173"] != want["5173"] {
+		t.Errorf("reconstructed previewUrls: got %v", reread.PreviewURLs)
+	}
+}
+
+// Without a preview domain, nothing is handed out: previews are opt-in per
+// deployment of the service.
+func TestCreate_NoPreviewDomainNoPreviewURLs(t *testing.T) {
+	t.Parallel()
+	o, cs, _ := newTestOrchestrator(t, testPool("py"))
+	addPod(t, cs, warmPodFixture(o, "py", "sbx-py-aaaaa", "10.0.0.1"))
+
+	req := request("agent")
+	req.Ports = []int{5173}
+	status, err := o.Create(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if status.PreviewURLs != nil {
+		t.Errorf("previewUrls: want none, got %v", status.PreviewURLs)
 	}
 }

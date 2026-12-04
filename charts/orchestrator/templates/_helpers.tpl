@@ -387,10 +387,10 @@ spec:
       port: {{ .port }}
       targetPort: service
     {{- range $ports }}
-    {{- if eq .name "internal" }}
-    - name: internal
+    {{- if or (eq .name "internal") (eq .name "preview") }}
+    - name: {{ .name }}
       port: {{ .port }}
-      targetPort: internal
+      targetPort: {{ .name }}
     {{- end }}
     {{- end }}
 {{- end }}

@@ -144,3 +144,46 @@ func TestIsToken(t *testing.T) {
 		}
 	}
 }
+
+// Preview hosts are their own grammar: neither prefix resolves under the
+// other, so a preview listener can never be handed an agent host.
+func TestAddressing_PreviewIsASeparateGrammar(t *testing.T) {
+	agent := Addressing{Domain: "sandboxes.test"}
+	preview := Addressing{Domain: "sandboxes.test", Prefix: PreviewPrefix}
+
+	host := preview.Host("tok3n", 5173)
+	if host != "p-tok3n-5173.sandboxes.test" {
+		t.Fatalf("preview host: got %q", host)
+	}
+	if token, port, ok := preview.Resolve(host); !ok || token != "tok3n" || port != "5173" {
+		t.Errorf("preview resolve: got %q %q %v", token, port, ok)
+	}
+	if _, _, ok := agent.Resolve(host); ok {
+		t.Error("an agent grammar must not resolve a preview host")
+	}
+	if _, _, ok := preview.Resolve(agent.Host("tok3n", 0)); ok {
+		t.Error("a preview grammar must not resolve an agent host")
+	}
+	if !preview.Preview() || agent.Preview() {
+		t.Error("Preview() must report the grammar")
+	}
+}
+
+// PortURLs is what preview URLs are rendered with: extra ports only, and
+// nothing at all without a domain or a token.
+func TestAddressing_PortURLsOmitThePrimary(t *testing.T) {
+	preview := Addressing{Domain: "preview.test", Scheme: "https", Prefix: PreviewPrefix}
+	urls := preview.PortURLs("tok3n", []int{5173, 9229})
+	if len(urls) != 2 || urls["5173"] != "https://p-tok3n-5173.preview.test" {
+		t.Errorf("urls: got %v", urls)
+	}
+	if got := (Addressing{Prefix: PreviewPrefix}).PortURLs("tok3n", []int{5173}); got != nil {
+		t.Errorf("no domain: want nil, got %v", got)
+	}
+	if got := preview.PortURLs("", []int{5173}); got != nil {
+		t.Errorf("no token: want nil, got %v", got)
+	}
+	if got := preview.PortURLs("tok3n", nil); got != nil {
+		t.Errorf("no ports: want nil, got %v", got)
+	}
+}

@@ -68,13 +68,22 @@ func main() {
 	// tokens straight from the daemon, on its own listener.
 	var extra []*http.Server
 	if targets, ok := orchestrator.(activator.SandboxTargets); ok {
-		proxy := activator.NewSandboxProxy(targets, activator.SandboxConfig{
+		hold := time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second
+		hosts := activator.SandboxHosts{Agent: activator.NewSandboxProxy(targets, activator.SandboxConfig{
 			Domain: config.GetEnv("SANDBOX_DOMAIN", "localhost"),
-			Hold:   time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second,
-		}, metrics)
+			Hold:   hold,
+		}, metrics)}
+		// Preview hosts share the listener: the p- prefix tells them apart.
+		if d, ok := orchestrator.(*sandboxdocker.Orchestrator); ok {
+			if domain := config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""); domain != "" {
+				hosts.Preview = activator.NewSandboxProxy(d.PreviewTargets(), activator.SandboxConfig{
+					Domain: domain, Hold: hold, Preview: true,
+				}, metrics)
+			}
+		}
 		extra = append(extra, &http.Server{
 			Addr:              ":" + config.GetEnv("DATA_PORT", "8081"),
-			Handler:           proxy,
+			Handler:           hosts,
 			ReadHeaderTimeout: 10 * time.Second,
 		})
 	}

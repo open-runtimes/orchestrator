@@ -10,12 +10,20 @@ import (
 // single-label host under the domain would read as a capability token.
 const HostPrefix = "s-"
 
+// PreviewPrefix leads a sandbox's preview hostnames: the public addresses of
+// its declared extra ports. A different prefix and a different token from the
+// agent's, so a preview URL names nothing an agent URL can be derived from —
+// sharing a dev server's link never hands out the sandbox's shell.
+const PreviewPrefix = "p-"
+
 // Addressing renders sandbox hostnames and reads them back. Both directions
 // live here because they are one grammar, and a writer that drifts from its
 // reader hands out URLs that resolve to nothing:
 //
 //	s-{token}.{domain}         the sandbox's primary port
 //	s-{token}-{port}.{domain}  one of its declared extra ports
+//	p-{preview}-{port}.{domain} the same extra port on the public preview
+//	                            domain, under a separate preview token
 //
 // The token and the port share ONE DNS label because a wildcard certificate
 // covers exactly one (RFC 6125) — nesting the port as its own label would need
@@ -29,6 +37,19 @@ type Addressing struct {
 	// host: the Kubernetes gateway fronts port 80, where the Docker data
 	// listener is the edge itself and has to be dialled on its own port.
 	Port string
+	// Prefix leads the hostname's label. Empty is HostPrefix, the agent-side
+	// grammar; PreviewPrefix is the public one.
+	Prefix string
+}
+
+// Preview reports whether these hosts are preview hosts.
+func (a Addressing) Preview() bool { return a.prefix() == PreviewPrefix }
+
+func (a Addressing) prefix() string {
+	if a.Prefix == "" {
+		return HostPrefix
+	}
+	return a.Prefix
 }
 
 // Host renders a sandbox's hostname. port 0 names its primary port. A sandbox
@@ -38,7 +59,7 @@ func (a Addressing) Host(token string, port int) string {
 	if token == "" {
 		return ""
 	}
-	label := HostPrefix + token
+	label := a.prefix() + token
 	if port != 0 {
 		label += "-" + strconv.Itoa(port)
 	}
@@ -67,6 +88,20 @@ func (a Addressing) URLs(token string, primary int, ports []int) map[string]stri
 	return urls
 }
 
+// PortURLs addresses only the given extra ports, keyed by port number. It is
+// what preview hosts are rendered with: the primary port is the agent, which a
+// preview never addresses.
+func (a Addressing) PortURLs(token string, ports []int) map[string]string {
+	if token == "" || a.Domain == "" || len(ports) == 0 {
+		return nil
+	}
+	urls := make(map[string]string, len(ports))
+	for _, port := range ports {
+		urls[strconv.Itoa(port)] = a.PortURL(token, port)
+	}
+	return urls
+}
+
 // Resolve reads a hostname back into the capability token it addresses and the
 // port it named, if it named one. It accepts a Host header, port and all.
 //
@@ -83,7 +118,7 @@ func (a Addressing) Resolve(hostport string) (token, port string, ok bool) {
 	// lowercase, so an uppercase spelling addresses the same sandbox. Fold it
 	// here rather than at each caller: the token goes on to a label selector
 	// and a lowercase-hex check, neither of which would match otherwise.
-	rest, prefixed := strings.CutPrefix(strings.ToLower(label), HostPrefix)
+	rest, prefixed := strings.CutPrefix(strings.ToLower(label), a.prefix())
 	if !prefixed || rest == "" {
 		return "", "", false
 	}

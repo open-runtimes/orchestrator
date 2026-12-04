@@ -64,9 +64,10 @@ func run(ctx context.Context) error {
 	}
 	slog.Info("Informer caches synced")
 
+	hold := time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second
 	sandboxes := activator.NewSandboxProxy(targets, activator.SandboxConfig{
 		Domain: config.GetEnv("SANDBOX_DOMAIN", "localhost"),
-		Hold:   time.Duration(config.GetIntEnv("SANDBOX_HOLD_SECONDS", 5)) * time.Second,
+		Hold:   hold,
 	}, metrics)
 
 	// The data listener serves sandbox traffic and NOTHING else. Every path
@@ -79,6 +80,31 @@ func run(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
+	extra := []*http.Server{dataServer}
+
+	// The preview listener is the public one: its own port, so the route that
+	// exposes it to the internet can never reach the agent listener above. It
+	// resolves preview tokens only, and only hosts that name a port, which the
+	// sidecar further checks against the claim's declared extra ports.
+	if domain := config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""); domain != "" {
+		previews := activator.NewPodTargets(client, activator.PodTargetsConfig{
+			Namespace:  config.GetEnv("KUBE_NAMESPACE", "orchestrator"),
+			ManagedBy:  sandboxkubernetes.ManagedByValue,
+			TokenLabel: sandboxkubernetes.LabelPreviewToken,
+		})
+		if err := previews.Start(ctx); err != nil {
+			return err
+		}
+		extra = append(extra, &http.Server{
+			Addr: ":" + config.GetEnv("PREVIEW_PORT", "8082"),
+			Handler: activator.NewSandboxProxy(previews, activator.SandboxConfig{
+				Domain: domain, Hold: hold, Preview: true,
+			}, metrics),
+			ReadHeaderTimeout: 10 * time.Second,
+		})
+		slog.Info("Preview listener enabled", "domain", domain)
+	}
+
 	mgmt := http.NewServeMux()
 	mgmt.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -87,7 +113,7 @@ func run(ctx context.Context) error {
 	return server.Serve(ctx, server.Options{
 		Handler:           mgmt,
 		Port:              config.GetEnv("PORT", "8080"),
-		Extra:             []*http.Server{dataServer},
+		Extra:             extra,
 		TelemetryShutdown: metrics.Shutdown,
 	})
 }

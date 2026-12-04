@@ -420,12 +420,34 @@ func TestSandboxLifecycle(t *testing.T) {
 // hostname.
 func TestSandboxExtraPorts(t *testing.T) {
 	o := newTestOrchestrator(t, testNetwork(t))
-	status := create(t, o, &sandbox.Request{ID: "it-ports", Pool: "py", Ports: []int{5173}})
+	o.preview = (&Config{PreviewDomain: "preview.test", Scheme: "http", DataPort: "8081"}).previewAddressing()
+	previewToken := testToken("it-ports-preview")
+	status := create(t, o, &sandbox.Request{ID: "it-ports", Pool: "py", Ports: []int{5173}, PreviewToken: previewToken})
 
 	if want := "http://s-" + testToken("it-ports") + "-5173.sandboxes.test:8081"; status.URLs["5173"] != want {
 		t.Errorf("extra port url: got %v", status.URLs)
 	}
 	addr := proxyAddr(t, o, "it-ports")
+
+	// The preview token selects exactly this sandbox's proxy through the same
+	// filter PreviewTargets resolves with, and the agent token does not resolve
+	// as a preview token. (Target itself adds a reachability probe from the
+	// host, which these tests avoid; see proxyAddr.)
+	if want := "http://p-" + previewToken + "-5173.preview.test:8081"; status.PreviewURLs["5173"] != want {
+		t.Errorf("preview url: got %v", status.PreviewURLs)
+	}
+	selected, err := o.running(t.Context(), labelPreviewToken, previewToken)
+	if err != nil || len(selected) != 1 || strings.TrimPrefix(selected[0].Name, "/") != proxyName("it-ports") {
+		t.Errorf("preview token selection: got %d containers (%v)", len(selected), err)
+	} else if ip := containerIP(selected[0].NetworkSettings, o.cfg.Network); net.JoinHostPort(ip, strconv.Itoa(workload.DefaultProxyPort)) != addr {
+		t.Errorf("preview token selects %s, want the proxy at %s", ip, addr)
+	}
+	if target, err := o.PreviewTargets().Target(t.Context(), testToken("it-ports")); err != nil || target != nil {
+		t.Errorf("agent token resolved as a preview token: %v (%v)", target, err)
+	}
+	if reread, err := o.Status(t.Context(), "it-ports"); err != nil || reread.PreviewURLs["5173"] != status.PreviewURLs["5173"] {
+		t.Errorf("reconstructed preview urls: got %v (%v)", reread, err)
+	}
 
 	// Nothing is listening yet: declared but dead is a 502, undeclared is a 404.
 	if code, _ := do(t, o, "it-ports", addr, http.MethodGet, "/", "", "5173"); code != http.StatusBadGateway {

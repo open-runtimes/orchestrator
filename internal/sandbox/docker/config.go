@@ -39,6 +39,11 @@ type Config struct {
 	SandboxDomain string
 	Scheme        string
 	DataPort      string
+	// PreviewDomain is where a sandbox's extra ports are shared, as
+	// p-{previewToken}-{port}.{PreviewDomain}, on the same data listener. It may
+	// equal SandboxDomain: the prefix tells the two apart. Empty disables
+	// previews.
+	PreviewDomain string
 }
 
 // LoadConfigFromEnv loads orchestrator configuration from environment
@@ -57,6 +62,7 @@ func LoadConfigFromEnv() Config {
 		SandboxDomain:    config.GetEnv("SANDBOX_DOMAIN", defaultSandboxDomain),
 		Scheme:           config.GetEnv("SANDBOX_SCHEME", "http"),
 		DataPort:         config.GetEnv("DATA_PORT", "8081"),
+		PreviewDomain:    config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""),
 	}
 }
 
@@ -77,4 +83,10 @@ func (c *Config) applyDefaults() {
 // listener — so the port belongs in the URL.
 func (c *Config) addressing() sandbox.Addressing {
 	return sandbox.Addressing{Domain: c.SandboxDomain, Scheme: c.Scheme, Port: c.DataPort}
+}
+
+// previewAddressing is the preview grammar on the same listener. A zero
+// Domain renders no URLs.
+func (c *Config) previewAddressing() sandbox.Addressing {
+	return sandbox.Addressing{Domain: c.PreviewDomain, Scheme: c.Scheme, Port: c.DataPort, Prefix: sandbox.PreviewPrefix}
 }
