@@ -2,14 +2,12 @@ package artifact
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"orchestrator/internal/backoff"
 	"os"
 	"path"
 	"strings"
@@ -19,7 +17,6 @@ import (
 
 const (
 	defaultUploadTimeoutSeconds = 300 // 5 minutes
-	defaultUploadRetries        = 3
 	dirUploadConcurrency        = 8
 )
 
@@ -45,7 +42,8 @@ func (a *Upload) DependsOn() string    { return a.Depends }
 // SetSigner satisfies signable.
 func (a *Upload) SetSigner(s Signer) { a.signer = s }
 
-// Apply uploads a file to a URL with retry.
+// Apply uploads a file to a URL, retrying a transient failure in the presign
+// or the upload. The timeout bounds each attempt.
 func (a *Upload) Apply(ctx context.Context, root *os.Root) *Result {
 	if strings.HasSuffix(a.Out, "/") {
 		return a.applyDir(ctx, root)
@@ -68,41 +66,13 @@ func (a *Upload) Apply(ctx context.Context, root *os.Root) *Result {
 
 	maxRetries := a.Retries
 	if maxRetries <= 0 {
-		maxRetries = defaultUploadRetries
+		maxRetries = defaultTransferRetries
 	}
 
-	var lastErr error
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return &Result{Status: "failed", Error: err}
-		}
-
-		if attempt > 0 {
-			wait := backoff.Exponential(attempt, backoff.Config{})
-			slog.Debug("Retrying upload", "attempt", attempt, "backoff", wait, "path", a.In)
-			select {
-			case <-ctx.Done():
-				return &Result{Status: "failed", Error: ctx.Err()}
-			case <-time.After(wait):
-			}
-		}
-
-		lastErr = a.doUpload(ctx, client, root, size)
-		if lastErr == nil {
-			if attempt > 0 {
-				slog.Info("Upload succeeded after retry", "attempt", attempt, "path", a.In)
-			}
-			return &Result{Status: "success"}
-		}
-
-		if isClientError(lastErr) {
-			return &Result{Status: "failed", Error: lastErr}
-		}
-
-		slog.Warn("Upload failed", "attempt", attempt, "error", lastErr, "path", a.In)
+	if err := retryTransfer(ctx, a.ID, maxRetries, func() error { return a.doUpload(ctx, client, root, size) }); err != nil {
+		return &Result{Status: "failed", Error: err}
 	}
-
-	return &Result{Status: "failed", Error: fmt.Errorf("upload failed after %d retries: %w", maxRetries, lastErr)}
+	return &Result{Status: "success"}
 }
 
 // applyDir uploads every regular file under In, a few at a time. Symlinks are
@@ -187,22 +157,17 @@ func (a *Upload) doUpload(ctx context.Context, client *http.Client, root *os.Roo
 	}
 
 	respBody, _ := io.ReadAll(resp.Body)
-	return &uploadError{statusCode: resp.StatusCode, message: string(respBody)}
+	return &uploadError{statusCode: resp.StatusCode, message: string(respBody), retryAfter: parseRetryAfter(resp.Header)}
 }
 
 type uploadError struct {
 	statusCode int
 	message    string
+	retryAfter time.Duration
 }
 
 func (e *uploadError) Error() string {
 	return fmt.Sprintf("upload failed with status %d: %s", e.statusCode, e.message)
 }
 
-func isClientError(err error) bool {
-	ue := &uploadError{}
-	if errors.As(err, &ue) {
-		return ue.statusCode >= 400 && ue.statusCode < 500
-	}
-	return false
-}
+func (e *uploadError) status() (int, time.Duration) { return e.statusCode, e.retryAfter }

@@ -171,6 +171,7 @@ func TestDownload_S3ThroughGrant(t *testing.T) {
 
 // A retried upload sends the whole body again, on a freshly signed URL.
 func TestUpload_S3ThroughGrant_Retry(t *testing.T) {
+	fastRetries(t)
 	store := &objectStore{objects: map[string]string{}, failFirst: true}
 	tmp := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmp, "in.txt"), []byte("body that must survive a retry"), 0o600); err != nil {
