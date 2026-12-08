@@ -27,6 +27,9 @@ const (
 	// agentPath is where the agent-install container drops the sandbox agent,
 	// and therefore the default command a sandbox execs (pkg/sandbox).
 	agentPath = workspacePath + "/" + sandbox.AgentName
+	// homePath is HOME for the workload: writable, and outside the workspace
+	// so caches and dotfiles do not land among the user's files.
+	homePath = "/tmp"
 )
 
 // Config holds configuration for the Kubernetes sandbox orchestrator.
@@ -220,6 +223,11 @@ func (c *Config) warmConfig() warm.Config {
 			return map[string]string{
 				"SANDBOX_PORT":      strconv.Itoa(p.Port),
 				"SANDBOX_WORKSPACE": workspacePath,
+				// The workload runs as a uid the image has no passwd entry for,
+				// so HOME falls back to / on a read-only root and every tool
+				// that keeps state there (npm's cache, bun's installer, git
+				// config) fails. /tmp is the writable scratch volume.
+				"HOME": homePath,
 			}
 		},
 	}

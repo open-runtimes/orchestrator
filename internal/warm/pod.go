@@ -142,6 +142,12 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if spec.RuntimeClass == deployment.RuntimeClassGvisor && !spec.Mounts {
 		encoded = append(encoded, " gvisor-workspace"...)
 	}
+	// The consumer's environment is part of the pod: a pod built before it
+	// changed lacks it and must be replaced.
+	if cfg.WorkloadEnv != nil {
+		env, _ := json.Marshal(cfg.WorkloadEnv(spec))
+		encoded = append(encoded, env...)
+	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
 	}

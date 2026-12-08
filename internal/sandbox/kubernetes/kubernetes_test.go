@@ -415,6 +415,18 @@ func TestAgentContract_TheCopyDestinationIsWhatTheSandboxRuns(t *testing.T) {
 	}
 }
 
+// The workload runs as a uid with no passwd entry on a read-only root, so
+// without HOME every tool that keeps state there (npm, bun, git) fails.
+func TestWorkloadEnv_HomeIsWritableScratch(t *testing.T) {
+	t.Parallel()
+	cfg := Config{SandboxDomain: "sandboxes.test"}
+	cfg.applyDefaults()
+	env := cfg.warmConfig().WorkloadEnv(&pool.Spec{Port: 3000})
+	if env["HOME"] != "/tmp" {
+		t.Errorf("HOME: want /tmp, got %q", env["HOME"])
+	}
+}
+
 // The grammar itself is pkg/sandbox's (host_test.go); what this backend owns is
 // that a gateway fronts port 80, so its URLs are bare.
 func TestAddressing_GatewayFrontedURLsAreBare(t *testing.T) {

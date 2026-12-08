@@ -247,6 +247,22 @@ func TestPoolSpecHash_GvisorWorkspace(t *testing.T) {
 	}
 }
 
+// A warm pod carries the consumer's environment, so a change to it must replace
+// the pods built before.
+func TestPoolSpecHash_WorkloadEnv(t *testing.T) {
+	t.Parallel()
+	p := mapperPool()
+	env := func(v string) Config {
+		return Config{WorkloadEnv: func(*pool.Spec) map[string]string { return map[string]string{"HOME": v} }}
+	}
+	if poolSpecHash(p, env("/tmp")) == poolSpecHash(p, Config{}) {
+		t.Error("the hash must cover the workload environment")
+	}
+	if poolSpecHash(p, env("/tmp")) == poolSpecHash(p, env("/home")) {
+		t.Error("a changed workload environment must change the hash")
+	}
+}
+
 // A consumer that declares an Agent gets an extra init container that copies the
 // binary out of the image publishing it — how a sandbox pool serves the contract
 // from an image that implements nothing.
