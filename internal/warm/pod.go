@@ -129,11 +129,16 @@ var gvisorWorkspaceHints = map[string]string{
 // changes is replaced. Turning the node mount agent on or off changes a
 // mounting pool's pods too, and so does a change to the operator's pod security
 // context or to the endpoint its proxy redeems S3 grants at reaches warm pods
-// only by replacing them.
+// only by replacing them, and so does a gVisor pod's shared workspace.
 func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	encoded, _ := json.Marshal(spec)
 	if spec.Mounts && cfg.MountAgentPort > 0 {
 		encoded = append(encoded, " agent"...)
+	}
+	// gVisor pods built before the workspace hints cannot be claimed: their
+	// sidecar never reaches the shim's FIFO, so they must be replaced.
+	if spec.RuntimeClass == deployment.RuntimeClassGvisor && !spec.Mounts {
+		encoded = append(encoded, " gvisor-workspace"...)
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)

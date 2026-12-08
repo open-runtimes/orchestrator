@@ -234,6 +234,19 @@ func TestBuildPod_GvisorWorkspaceHints(t *testing.T) {
 	}
 }
 
+// gVisor pods built before the workspace hints are unclaimable, so the hint
+// changes a gVisor pool's spec hash and its stale pods are replaced.
+func TestPoolSpecHash_GvisorWorkspace(t *testing.T) {
+	t.Parallel()
+	p := mapperPool()
+	p.RuntimeClass = deployment.RuntimeClassGvisor
+	encoded, _ := json.Marshal(p)
+	sum := sha256.Sum256(encoded)
+	if poolSpecHash(p, Config{}) == fmt.Sprintf("sha256:%x", sum[:]) {
+		t.Error("gVisor pool hash must cover the workspace hints, got the bare spec hash")
+	}
+}
+
 // A consumer that declares an Agent gets an extra init container that copies the
 // binary out of the image publishing it — how a sandbox pool serves the contract
 // from an image that implements nothing.
