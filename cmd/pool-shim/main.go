@@ -136,18 +136,26 @@ func run(workspace string) error {
 	return syscall.Exec(shell, []string{"sh", "-c", payload.Command}, env)
 }
 
-// handOver gives the FIFO to the sidecar's uid when the shim runs as root (a
-// workload that keeps its image's user) and the sidecar does not: the FIFO is
-// 0600, so otherwise the sidecar can never open its write end and every claim
-// times out.
+// handOver lets the sidecar open the FIFO's write end when the workload keeps
+// its image's user, which differs from the sidecar's: the FIFO is 0600, so
+// otherwise every claim times out. As root the shim gives the FIFO to the
+// sidecar's uid; as any other user it cannot, so it lets others write, which
+// only processes in this pod can reach.
 func handOver(fifoPath string) error {
 	owner := os.Getenv(workload.EnvShimFIFOOwner)
-	if owner == "" || os.Geteuid() != 0 {
+	if owner == "" {
 		return nil
 	}
 	uid, err := strconv.Atoi(owner)
 	if err != nil {
 		return err
 	}
-	return os.Chown(fifoPath, uid, uid)
+	switch os.Geteuid() {
+	case uid:
+		return nil
+	case 0:
+		return os.Chown(fifoPath, uid, uid)
+	default:
+		return os.Chmod(fifoPath, 0o622)
+	}
 }

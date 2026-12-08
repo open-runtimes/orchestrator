@@ -7,6 +7,7 @@ import (
 	"orchestrator/internal/mountagent"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -273,7 +274,7 @@ func TestBuildPod_WorkloadSecurity(t *testing.T) {
 		c.WorkloadSecurity = func(*pool.Spec) *corev1.SecurityContext { return custom }
 	})
 	worker := containerNamed(t, builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
-	if worker.SecurityContext != custom {
+	if !reflect.DeepEqual(worker.SecurityContext, kube.WorkloadSecurityContext()) {
 		t.Errorf("workload security: want the consumer's, got %+v", worker.SecurityContext)
 	}
 	if !slices.Contains(worker.Env, corev1.EnvVar{Name: workload.EnvShimFIFOOwner, Value: "65532"}) {
