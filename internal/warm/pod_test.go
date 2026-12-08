@@ -287,6 +287,24 @@ func TestBuildPod_CPULimit(t *testing.T) {
 	}
 }
 
+// The kubelet sets the pod's cgroup limit for a resource only when every
+// container declares one, init containers included. Under gVisor that pod
+// cgroup is the only limit on the sandbox, so each container must declare both
+// once CPU is capped.
+func TestBuildPod_EveryContainerDeclaresLimits(t *testing.T) {
+	t.Parallel()
+	builder := testBuilder(t, func(c *Config) {
+		c.CPULimit = true
+		c.Agent = Agent{Image: "agent:latest", Source: "/agent", Dest: "/workspace/.pool/agent"}
+	})
+	pod := builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok")
+	for _, c := range append(slices.Clone(pod.Spec.InitContainers), pod.Spec.Containers...) {
+		if c.Resources.Limits.Cpu().IsZero() || c.Resources.Limits.Memory().IsZero() {
+			t.Errorf("container %s: want cpu and memory limits, got %v", c.Name, c.Resources.Limits)
+		}
+	}
+}
+
 // A consumer can let the workload keep its image's user. The shim then runs as
 // root while the sidecar does not, so it is told whom to hand its FIFO to.
 func TestBuildPod_WorkloadSecurity(t *testing.T) {

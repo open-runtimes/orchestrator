@@ -155,6 +155,12 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 		security, _ := json.Marshal(custom)
 		encoded = append(encoded, security...)
 	}
+	// A gVisor pod built before its init containers declared limits has no
+	// pod-level memory limit, the only one gVisor enforces. Under runc each
+	// container's own limit applies, so those pods are kept.
+	if spec.RuntimeClass == deployment.RuntimeClassGvisor {
+		encoded = append(encoded, " install-limits"...)
+	}
 	// A pod built before CPU was capped would keep bursting.
 	if cfg.CPULimit {
 		encoded = append(encoded, " cpu-limit"...)
@@ -190,6 +196,7 @@ func agentInstallContainer(cfg Config) corev1.Container {
 		Image:           cfg.Agent.Image,
 		ImagePullPolicy: corev1.PullPolicy(cfg.WorkerImagePullPolicy),
 		Command:         []string{"cp", cfg.Agent.Source, cfg.Agent.Dest},
+		Resources:       kube.InstallResources(),
 		VolumeMounts:    []corev1.VolumeMount{{Name: VolumeWorkspace, MountPath: workspacePath}},
 		SecurityContext: kube.HardenedSecurityContext(cfg.RunAsUser),
 	}
@@ -203,6 +210,7 @@ func shimInstallContainer(cfg Config) corev1.Container {
 		Image:           cfg.ShimImage,
 		ImagePullPolicy: corev1.PullPolicy(cfg.SidecarImagePullPolicy),
 		Args:            []string{"-install", shimPath},
+		Resources:       kube.InstallResources(),
 		VolumeMounts:    []corev1.VolumeMount{{Name: VolumeWorkspace, MountPath: workspacePath}},
 		SecurityContext: kube.HardenedSecurityContext(cfg.RunAsUser),
 	}
@@ -250,10 +258,21 @@ func proxyContainer(cfg Config, token string, mounting *kube.Mounting) corev1.Co
 			FailureThreshold: 3,
 		},
 		RestartPolicy:   &alwaysRestart,
-		Resources:       kube.SidecarResources(),
+		Resources:       sidecarResources(cfg),
 		VolumeMounts:    []corev1.VolumeMount{workspace},
 		SecurityContext: security,
 	}
+}
+
+// sidecarResources is the proxy's resources. When the workload's CPU is capped
+// the proxy is capped as well: the pod's cgroup gets a CPU limit only when
+// every container declares one, and under gVisor that is the limit enforced.
+func sidecarResources(cfg Config) corev1.ResourceRequirements {
+	resources := kube.SidecarResources()
+	if cfg.CPULimit {
+		resources.Limits[corev1.ResourceCPU] = resource.MustParse(kube.SidecarCPULimit)
+	}
+	return resources
 }
 
 // gracePeriod is how long teardown may take: the drain, the post-phase
