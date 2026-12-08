@@ -205,6 +205,35 @@ func TestBuildPod_RuntimeClass(t *testing.T) {
 	}
 }
 
+// A gVisor pod shares its workspace as one mount across containers, or the
+// shim's FIFO is unreachable from the sidecar; other tiers get no hint.
+func TestBuildPod_GvisorWorkspaceHints(t *testing.T) {
+	t.Parallel()
+	builder := testBuilder(t)
+	share := "dev.gvisor.spec.mount." + VolumeWorkspace + ".share"
+	kind := "dev.gvisor.spec.mount." + VolumeWorkspace + ".type"
+
+	for tier, want := range map[string]bool{
+		"":                            false,
+		deployment.RuntimeClassRunc:   false,
+		deployment.RuntimeClassGvisor: true,
+		deployment.RuntimeClassKata:   false,
+	} {
+		p := mapperPool()
+		p.RuntimeClass = tier
+		annotations := builder.buildPod(p, "std", "pool-std-1", "token").Annotations
+		if want {
+			if annotations[share] != "pod" || annotations[kind] != "tmpfs" {
+				t.Errorf("tier %q: want workspace share=pod type=tmpfs, got share=%q type=%q", tier, annotations[share], annotations[kind])
+			}
+			continue
+		}
+		if _, ok := annotations[share]; ok {
+			t.Errorf("tier %q: want no gVisor mount hint, got %v", tier, annotations)
+		}
+	}
+}
+
 // A consumer that declares an Agent gets an extra init container that copies the
 // binary out of the image publishing it — how a sandbox pool serves the contract
 // from an image that implements nothing.

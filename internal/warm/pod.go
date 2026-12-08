@@ -9,6 +9,7 @@ import (
 	"maps"
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/config"
+	"orchestrator/internal/deployment"
 	"orchestrator/internal/kube"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
@@ -105,7 +106,23 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 	if rc := kube.RuntimeClassFor(cfg.RuntimeClasses, p.RuntimeClass); rc != "" {
 		warmPod.Spec.RuntimeClassName = &rc
 	}
+	if p.RuntimeClass == deployment.RuntimeClassGvisor && mounting == nil {
+		maps.Copy(warmPod.Annotations, gvisorWorkspaceHints)
+	}
 	return warmPod
+}
+
+// gvisorWorkspaceHints make the workspace one mount shared by every container
+// in a gVisor pod. Without them runsc mounts the emptyDir into each container
+// on its own, and the FIFO the shim creates there is an in-sentry pipe only the
+// workload container can reach: the sidecar's write end never finds a reader
+// and every claim fails at shimOpenTimeout. The runsc shim resolves the
+// volume's source from its name and serves an emptyDir hinted this way as a
+// pod-wide tmpfs, so the workspace counts against the pod's memory.
+// A mounting pool keeps its own propagating volume and gets no hint.
+var gvisorWorkspaceHints = map[string]string{
+	"dev.gvisor.spec.mount." + VolumeWorkspace + ".share": "pod",
+	"dev.gvisor.spec.mount." + VolumeWorkspace + ".type":  "tmpfs",
 }
 
 // poolSpecHash identifies what a warm pod was built from, so a pool whose spec
