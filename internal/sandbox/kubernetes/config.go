@@ -203,15 +203,19 @@ func (c *Config) warmConfig() warm.Config {
 		WorkerImagePullPolicy:  c.WorkerImagePullPolicy,
 		RunAsUser:              c.RunAsUser,
 		Overcommit:             c.Overcommit,
-		Tolerations:            c.Tolerations,
-		NodeSelector:           c.NodeSelector,
-		PodSecurityContext:     c.PodSecurityContext,
-		RuntimeClasses:         c.RuntimeClasses,
-		MountAgentPort:         c.MountAgentPort,
-		OrphanTTL:              c.OrphanTTL,
-		Naming:                 naming(),
-		Metrics:                c.Metrics,
-		LeaderElection:         c.LeaderElection,
+		// A sandbox gets the cores it was sized for, no more: it runs
+		// untrusted code on the build pool, and gVisor reports the quota as
+		// its core count (runsc cpu-num-from-quota).
+		CPULimit:           true,
+		Tolerations:        c.Tolerations,
+		NodeSelector:       c.NodeSelector,
+		PodSecurityContext: c.PodSecurityContext,
+		RuntimeClasses:     c.RuntimeClasses,
+		MountAgentPort:     c.MountAgentPort,
+		OrphanTTL:          c.OrphanTTL,
+		Naming:             naming(),
+		Metrics:            c.Metrics,
+		LeaderElection:     c.LeaderElection,
 		// A poolless sandbox's pool exists only in its own spec, so no declared
 		// pool's reconcile would ever reap it.
 		ReapUnpooled: true,

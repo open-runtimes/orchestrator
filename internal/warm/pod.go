@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/config"
 	"orchestrator/internal/deployment"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
@@ -152,6 +154,10 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if custom := workloadSecurity(spec, cfg); custom != nil {
 		security, _ := json.Marshal(custom)
 		encoded = append(encoded, security...)
+	}
+	// A pod built before CPU was capped would keep bursting.
+	if cfg.CPULimit {
+		encoded = append(encoded, " cpu-limit"...)
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
@@ -307,9 +313,22 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 			workerWorkspaceMount(p),
 			{Name: VolumeTmp, MountPath: "/tmp"},
 		}, workerVolumeMounts...),
-		Resources:       cfg.Overcommit.WorkerResources(p.CPU, p.Memory),
+		Resources:       workloadResources(p, cfg),
 		SecurityContext: security,
 	}
+}
+
+// workloadResources is the workload container's resources: the overcommitted
+// request, plus a cpu limit at the declared cores when the consumer caps CPU.
+func workloadResources(p *pool.Spec, cfg Config) corev1.ResourceRequirements {
+	resources := cfg.Overcommit.WorkerResources(p.CPU, p.Memory)
+	if cfg.CPULimit && p.CPU > 0 {
+		if resources.Limits == nil {
+			resources.Limits = corev1.ResourceList{}
+		}
+		resources.Limits[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Ceil(p.CPU*1000)), resource.DecimalSI)
+	}
+	return resources
 }
 
 // workloadSecurity is the consumer's security context for the workload

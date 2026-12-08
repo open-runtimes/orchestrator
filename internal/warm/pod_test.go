@@ -265,6 +265,28 @@ func TestPoolSpecHash_WorkloadEnv(t *testing.T) {
 	}
 }
 
+// A consumer that caps CPU gets a cpu limit at the declared cores; otherwise
+// the workload keeps a request only and bursts into idle cores.
+func TestBuildPod_CPULimit(t *testing.T) {
+	t.Parallel()
+	capped := containerNamed(t, testBuilder(t, func(c *Config) { c.CPULimit = true }).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if got := capped.Resources.Limits.Cpu().MilliValue(); got != 500 {
+		t.Errorf("cpu limit: want 500m, got %dm", got)
+	}
+	if got := capped.Resources.Limits.Memory().Value(); got != 256*1024*1024 {
+		t.Errorf("memory limit: want 256Mi kept, got %d", got)
+	}
+
+	bursting := containerNamed(t, testBuilder(t).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if _, ok := bursting.Resources.Limits[corev1.ResourceCPU]; ok {
+		t.Errorf("without CPULimit the workload has no cpu limit, got %v", bursting.Resources.Limits)
+	}
+
+	if poolSpecHash(mapperPool(), Config{CPULimit: true}) == poolSpecHash(mapperPool(), Config{}) {
+		t.Error("the hash must cover the cpu cap, or warm pods built before it keep bursting")
+	}
+}
+
 // A consumer can let the workload keep its image's user. The shim then runs as
 // root while the sidecar does not, so it is told whom to hand its FIFO to.
 func TestBuildPod_WorkloadSecurity(t *testing.T) {
