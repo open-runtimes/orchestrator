@@ -250,6 +250,46 @@ func TestDownload_CancelledContextStopsRetrying(t *testing.T) {
 	if n := requests.Load(); n != 1 {
 		t.Errorf("server saw %d requests, want 1", n)
 	}
+	assertCanceled(t, "download", res.Error)
+}
+
+func TestUpload_CancelledContextStopsRetrying(t *testing.T) {
+	setTransferBackoff(t, backoff.Config{Initial: 20 * time.Second, Max: 20 * time.Second})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	srv, requests := flakyServer(t, 100, func(w http.ResponseWriter, _ *http.Request) {
+		time.AfterFunc(50*time.Millisecond, cancel)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}, "")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "in.txt"), []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	res := (&Upload{ID: "u", In: "in.txt", Out: srv.URL}).Apply(ctx, workspace(t, dir))
+	if res.Error == nil {
+		t.Fatal("a cancelled upload must fail")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("cancel took %s to stop the retry wait", took)
+	}
+	if n := requests.Load(); n != 1 {
+		t.Errorf("server saw %d requests, want 1", n)
+	}
+	assertCanceled(t, "upload", res.Error)
+}
+
+// assertCanceled checks a transfer cancelled between attempts reports the
+// cancellation, not the failure it was waiting to retry.
+func assertCanceled(t *testing.T, kind string, err error) {
+	t.Helper()
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+	if code := FailureCode(kind, err); code != ErrArtifactCanceled {
+		t.Errorf("code = %s, want %s", code, ErrArtifactCanceled)
+	}
 }
 
 // The download's timeout covers its retries: a wait that would outlast it is

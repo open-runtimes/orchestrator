@@ -40,7 +40,7 @@ type statusError interface {
 // retryTransfer runs attempt until it succeeds, fails in a way another try
 // cannot fix, or has been retried retries times. It never waits past ctx's
 // deadline: when the next attempt could not start before it, the last error is
-// returned at once. Each attempt must leave nothing behind when it fails.
+// returned at once. If ctx ends first, its error is returned. Each attempt must leave nothing behind when it fails.
 func retryTransfer(ctx context.Context, artifactID string, retries int, attempt func() error) error {
 	for n := 1; ; n++ {
 		err := attempt()
@@ -50,8 +50,11 @@ func retryTransfer(ctx context.Context, artifactID string, retries int, attempt 
 			}
 			return nil
 		}
-		if ctx.Err() != nil || !transient(err) {
+		if !transient(err) {
 			return err
+		}
+		if ctx.Err() != nil {
+			return interrupted(ctx, err)
 		}
 		if n > retries {
 			return fmt.Errorf("%w (after %d attempts)", err, n)
@@ -65,10 +68,21 @@ func retryTransfer(ctx context.Context, artifactID string, retries int, attempt 
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return err
+			return interrupted(ctx, err)
 		case <-timer.C:
 		}
 	}
+}
+
+// interrupted is the error of a transfer whose context ended before it could
+// retry: the cancellation or timeout, so the artifact is reported as that and
+// not as the failure it was about to retry. The last attempt's error stays in
+// the message only, since its code would otherwise win the classification.
+func interrupted(ctx context.Context, err error) error {
+	if errors.Is(err, ctx.Err()) {
+		return err
+	}
+	return fmt.Errorf("%w (last attempt: %v)", ctx.Err(), err) //nolint:errorlint // %v on purpose: see above.
 }
 
 // retryDelay is how long to wait after the nth failed attempt: what the server
