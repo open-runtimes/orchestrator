@@ -9,6 +9,7 @@ import (
 	"maps"
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/config"
+	"orchestrator/internal/deployment"
 	"orchestrator/internal/kube"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
@@ -105,18 +106,41 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 	if rc := kube.RuntimeClassFor(cfg.RuntimeClasses, p.RuntimeClass); rc != "" {
 		warmPod.Spec.RuntimeClassName = &rc
 	}
+	if p.RuntimeClass == deployment.RuntimeClassGvisor && mounting == nil {
+		maps.Copy(warmPod.Annotations, gvisorWorkspaceHints())
+	}
 	return warmPod
+}
+
+// gvisorWorkspaceHints makes the workspace one mount shared by every container
+// in a gVisor pod. Without them runsc mounts the emptyDir into each container
+// on its own, and the FIFO the shim creates there is an in-sentry pipe only the
+// workload container can reach: the sidecar's write end never finds a reader
+// and every claim fails at shimOpenTimeout. The runsc shim resolves the
+// volume's source from its name and serves an emptyDir hinted this way as a
+// pod-wide tmpfs, so the workspace counts against the pod's memory.
+// A mounting pool keeps its own propagating volume and gets no hint.
+func gvisorWorkspaceHints() map[string]string {
+	return map[string]string{
+		"dev.gvisor.spec.mount." + VolumeWorkspace + ".share": "pod",
+		"dev.gvisor.spec.mount." + VolumeWorkspace + ".type":  "tmpfs",
+	}
 }
 
 // poolSpecHash identifies what a warm pod was built from, so a pool whose spec
 // changes is replaced. Turning the node mount agent on or off changes a
 // mounting pool's pods too, and so does a change to the operator's pod security
 // context or to the endpoint its proxy redeems S3 grants at reaches warm pods
-// only by replacing them.
+// only by replacing them, and so does a gVisor pod's shared workspace.
 func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	encoded, _ := json.Marshal(spec)
 	if spec.Mounts && cfg.MountAgentPort > 0 {
 		encoded = append(encoded, " agent"...)
+	}
+	// gVisor pods built before the workspace hints cannot be claimed: their
+	// sidecar never reaches the shim's FIFO, so they must be replaced.
+	if spec.RuntimeClass == deployment.RuntimeClassGvisor && !spec.Mounts {
+		encoded = append(encoded, " gvisor-workspace"...)
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
