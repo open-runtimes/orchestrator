@@ -36,6 +36,10 @@ const (
 	// ShimFIFOName is the FIFO (relative to the shared workspace) the shim
 	// blocks on; the sidecar writes one ShimExec JSON line to trigger the exec.
 	ShimFIFOName = ".pool-exec.fifo"
+	// EnvShimFIFOOwner is the uid the shim hands its FIFO to when it runs as
+	// root: the FIFO is 0600, and the sidecar opening its write end runs as
+	// that uid. Unset when both run as the same user.
+	EnvShimFIFOOwner = "POOL_SHIM_FIFO_OWNER"
 
 	// HeaderPort names which of the claim's ports a request is for. Set by the
 	// sandbox proxy from the request's hostname and NEVER trusted from a client

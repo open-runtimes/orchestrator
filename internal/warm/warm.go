@@ -122,6 +122,11 @@ type Config struct {
 	// the pool's own — the agent's SANDBOX_* settings, for consumers that
 	// install it.
 	WorkloadEnv func(p *pool.Spec) map[string]string
+	// WorkloadSecurity, when it returns non-nil, replaces the hardened security
+	// context of the workload container — for consumers whose workloads must
+	// install software (a sandbox under gVisor runs as its image's user on a
+	// writable root). Nil, or a nil result, keeps the hardened context.
+	WorkloadSecurity func(p *pool.Spec) *corev1.SecurityContext
 
 	// Client is the sidecar-facing surface. Nil uses the real HTTP one; unit
 	// tests inject a fake, since fake-clientset pods have no reachable IPs.

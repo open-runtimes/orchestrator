@@ -14,6 +14,7 @@ import (
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
 	"slices"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -147,6 +148,10 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if cfg.WorkloadEnv != nil {
 		env, _ := json.Marshal(cfg.WorkloadEnv(spec))
 		encoded = append(encoded, env...)
+	}
+	if custom := workloadSecurity(spec, cfg); custom != nil {
+		security, _ := json.Marshal(custom)
+		encoded = append(encoded, security...)
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
@@ -282,6 +287,14 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 		env = append(env, corev1.EnvVar{Name: k, Value: declared[k]})
 	}
 
+	// A workload that keeps its image's user runs as root while the sidecar
+	// does not, so the shim must hand the sidecar its FIFO.
+	security := kube.HardenedSecurityContext(cfg.RunAsUser)
+	if custom := workloadSecurity(p, cfg); custom != nil {
+		security = custom
+		env = append(env, corev1.EnvVar{Name: workload.EnvShimFIFOOwner, Value: strconv.FormatInt(cfg.RunAsUser, 10)})
+	}
+
 	_, workerVolumeMounts := kube.PersistentVolumes(p.Volumes)
 	return corev1.Container{
 		Name:            ContainerWorkload,
@@ -295,6 +308,15 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 			{Name: VolumeTmp, MountPath: "/tmp"},
 		}, workerVolumeMounts...),
 		Resources:       cfg.Overcommit.WorkerResources(p.CPU, p.Memory),
-		SecurityContext: kube.HardenedSecurityContext(cfg.RunAsUser),
+		SecurityContext: security,
 	}
+}
+
+// workloadSecurity is the consumer's security context for the workload
+// container, or nil to keep the hardened one.
+func workloadSecurity(p *pool.Spec, cfg Config) *corev1.SecurityContext {
+	if cfg.WorkloadSecurity == nil {
+		return nil
+	}
+	return cfg.WorkloadSecurity(p)
 }

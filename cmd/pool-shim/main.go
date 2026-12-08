@@ -14,6 +14,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -93,6 +96,9 @@ func run(workspace string) error {
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil && !os.IsExist(err) {
 		return err
 	}
+	if err := handOver(fifoPath); err != nil {
+		return err
+	}
 	slog.Info("Warm and waiting for activation", "fifo", fifoPath)
 
 	// Opening the FIFO read-only blocks until the sidecar opens the write
@@ -112,7 +118,9 @@ func run(workspace string) error {
 	if err != nil {
 		shell = "/bin/sh"
 	}
-	env := os.Environ()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, workload.EnvShimFIFOOwner+"=")
+	})
 	for k, v := range payload.Environment {
 		env = append(env, k+"="+v)
 	}
@@ -126,4 +134,20 @@ func run(workspace string) error {
 	// Exec replaces this process: the workload becomes PID 1 and its exit is
 	// the container's exit.
 	return syscall.Exec(shell, []string{"sh", "-c", payload.Command}, env)
+}
+
+// handOver gives the FIFO to the sidecar's uid when the shim runs as root (a
+// workload that keeps its image's user) and the sidecar does not: the FIFO is
+// 0600, so otherwise the sidecar can never open its write end and every claim
+// times out.
+func handOver(fifoPath string) error {
+	owner := os.Getenv(workload.EnvShimFIFOOwner)
+	if owner == "" || os.Geteuid() != 0 {
+		return nil
+	}
+	uid, err := strconv.Atoi(owner)
+	if err != nil {
+		return err
+	}
+	return os.Chown(fifoPath, uid, uid)
 }

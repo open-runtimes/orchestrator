@@ -7,6 +7,7 @@ import (
 	"orchestrator/internal/mountagent"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
+	"slices"
 	"strings"
 	"testing"
 
@@ -260,6 +261,33 @@ func TestPoolSpecHash_WorkloadEnv(t *testing.T) {
 	}
 	if poolSpecHash(p, env("/tmp")) == poolSpecHash(p, env("/home")) {
 		t.Error("a changed workload environment must change the hash")
+	}
+}
+
+// A consumer can let the workload keep its image's user. The shim then runs as
+// root while the sidecar does not, so it is told whom to hand its FIFO to.
+func TestBuildPod_WorkloadSecurity(t *testing.T) {
+	t.Parallel()
+	custom := kube.WorkloadSecurityContext()
+	builder := testBuilder(t, func(c *Config) {
+		c.WorkloadSecurity = func(*pool.Spec) *corev1.SecurityContext { return custom }
+	})
+	worker := containerNamed(t, builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if worker.SecurityContext != custom {
+		t.Errorf("workload security: want the consumer's, got %+v", worker.SecurityContext)
+	}
+	if !slices.Contains(worker.Env, corev1.EnvVar{Name: workload.EnvShimFIFOOwner, Value: "65532"}) {
+		t.Errorf("want %s=65532 in %v", workload.EnvShimFIFOOwner, worker.Env)
+	}
+
+	hardened := containerNamed(t, testBuilder(t).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if hardened.SecurityContext.ReadOnlyRootFilesystem == nil || !*hardened.SecurityContext.ReadOnlyRootFilesystem {
+		t.Error("without a consumer context the workload stays hardened")
+	}
+	for _, e := range hardened.Env {
+		if e.Name == workload.EnvShimFIFOOwner {
+			t.Errorf("a hardened workload shares the sidecar's uid and needs no %s", e.Name)
+		}
 	}
 }
 
