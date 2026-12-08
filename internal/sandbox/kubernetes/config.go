@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/config"
+	"orchestrator/internal/deployment"
 	"orchestrator/internal/kube"
 	"orchestrator/internal/observability"
 	"orchestrator/internal/pool"
@@ -27,6 +28,9 @@ const (
 	// agentPath is where the agent-install container drops the sandbox agent,
 	// and therefore the default command a sandbox execs (pkg/sandbox).
 	agentPath = workspacePath + "/" + sandbox.AgentName
+	// homePath is HOME for the workload: writable, and outside the workspace
+	// so caches and dotfiles do not land among the user's files.
+	homePath = "/tmp"
 )
 
 // Config holds configuration for the Kubernetes sandbox orchestrator.
@@ -217,10 +221,35 @@ func (c *Config) warmConfig() warm.Config {
 		// workspace is.
 		Agent: warm.Agent{Image: c.AgentImage, Source: sandbox.AgentSource, Dest: agentPath},
 		WorkloadEnv: func(p *pool.Spec) map[string]string {
-			return map[string]string{
+			env := map[string]string{
 				"SANDBOX_PORT":      strconv.Itoa(p.Port),
 				"SANDBOX_WORKSPACE": workspacePath,
 			}
+			// A hardened workload runs as a uid the image has no passwd entry
+			// for, so HOME falls back to / on a read-only root and every tool
+			// that keeps state there (npm's cache, bun's installer, git config)
+			// fails. /tmp is the writable scratch volume. An isolated workload
+			// keeps its image's user, and that user's own HOME.
+			if !isolated(p) {
+				env["HOME"] = homePath
+			}
+			return env
+		},
+		// A sandbox is a workspace people install software into: apt, npm -g,
+		// curl | bash. Under a sandboxed kernel (gVisor, Kata) it runs as its
+		// image's user on a writable root, as on Docker; the runtime is the
+		// isolation boundary. Under runc it keeps the hardened context.
+		WorkloadSecurity: func(p *pool.Spec) *corev1.SecurityContext {
+			if !isolated(p) {
+				return nil
+			}
+			return kube.WorkloadSecurityContext()
 		},
 	}
+}
+
+// isolated reports whether a sandbox runs under a sandboxed kernel, which lets
+// it keep its image's user and a writable root.
+func isolated(p *pool.Spec) bool {
+	return p.RuntimeClass == deployment.RuntimeClassGvisor || p.RuntimeClass == deployment.RuntimeClassKata
 }

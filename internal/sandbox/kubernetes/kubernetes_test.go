@@ -5,6 +5,7 @@ import (
 	"errors"
 	"orchestrator/internal/apperrors"
 	"orchestrator/internal/claim"
+	"orchestrator/internal/deployment"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/sandbox"
 	"orchestrator/internal/volume"
@@ -412,6 +413,43 @@ func TestAgentContract_TheCopyDestinationIsWhatTheSandboxRuns(t *testing.T) {
 	// The destination is inside the workspace both containers mount.
 	if !strings.HasPrefix(agent.Dest, workspacePath+"/") {
 		t.Errorf("%q is not in the shared workspace %q", agent.Dest, workspacePath)
+	}
+}
+
+// The workload runs as a uid with no passwd entry on a read-only root, so
+// without HOME every tool that keeps state there (npm, bun, git) fails.
+func TestWorkloadEnv_HomeIsWritableScratch(t *testing.T) {
+	t.Parallel()
+	cfg := Config{SandboxDomain: "sandboxes.test"}
+	cfg.applyDefaults()
+	env := cfg.warmConfig().WorkloadEnv(&pool.Spec{Port: 3000})
+	if env["HOME"] != "/tmp" {
+		t.Errorf("HOME: want /tmp, got %q", env["HOME"])
+	}
+}
+
+// Under gVisor or Kata a sandbox keeps its image's user and a writable root, so
+// apt and global installs work, and that user's own HOME. Under runc it stays
+// hardened.
+func TestWorkloadSecurity_IsolatedSandboxesKeepTheImageUser(t *testing.T) {
+	t.Parallel()
+	cfg := Config{SandboxDomain: "sandboxes.test"}
+	cfg.applyDefaults()
+	warmCfg := cfg.warmConfig()
+	for _, class := range []string{deployment.RuntimeClassGvisor, deployment.RuntimeClassKata} {
+		p := &pool.Spec{Port: 3000, RuntimeClass: class}
+		security := warmCfg.WorkloadSecurity(p)
+		if security == nil || security.RunAsUser != nil || security.ReadOnlyRootFilesystem != nil {
+			t.Errorf("%s: want the image's user on a writable root, got %+v", class, security)
+		}
+		if home, ok := warmCfg.WorkloadEnv(p)["HOME"]; ok {
+			t.Errorf("%s: HOME is the image user's own, got %q", class, home)
+		}
+	}
+	for _, class := range []string{"", deployment.RuntimeClassRunc} {
+		if security := warmCfg.WorkloadSecurity(&pool.Spec{Port: 3000, RuntimeClass: class}); security != nil {
+			t.Errorf("runtime class %q: want the hardened context, got %+v", class, security)
+		}
 	}
 }
 

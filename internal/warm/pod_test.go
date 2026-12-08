@@ -7,6 +7,8 @@ import (
 	"orchestrator/internal/mountagent"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,6 +246,49 @@ func TestPoolSpecHash_GvisorWorkspace(t *testing.T) {
 	sum := sha256.Sum256(encoded)
 	if poolSpecHash(p, Config{}) == fmt.Sprintf("sha256:%x", sum[:]) {
 		t.Error("gVisor pool hash must cover the workspace hints, got the bare spec hash")
+	}
+}
+
+// A warm pod carries the consumer's environment, so a change to it must replace
+// the pods built before.
+func TestPoolSpecHash_WorkloadEnv(t *testing.T) {
+	t.Parallel()
+	p := mapperPool()
+	env := func(v string) Config {
+		return Config{WorkloadEnv: func(*pool.Spec) map[string]string { return map[string]string{"HOME": v} }}
+	}
+	if poolSpecHash(p, env("/tmp")) == poolSpecHash(p, Config{}) {
+		t.Error("the hash must cover the workload environment")
+	}
+	if poolSpecHash(p, env("/tmp")) == poolSpecHash(p, env("/home")) {
+		t.Error("a changed workload environment must change the hash")
+	}
+}
+
+// A consumer can let the workload keep its image's user. The shim then runs as
+// root while the sidecar does not, so it is told whom to hand its FIFO to.
+func TestBuildPod_WorkloadSecurity(t *testing.T) {
+	t.Parallel()
+	custom := kube.WorkloadSecurityContext()
+	builder := testBuilder(t, func(c *Config) {
+		c.WorkloadSecurity = func(*pool.Spec) *corev1.SecurityContext { return custom }
+	})
+	worker := containerNamed(t, builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if !reflect.DeepEqual(worker.SecurityContext, kube.WorkloadSecurityContext()) {
+		t.Errorf("workload security: want the consumer's, got %+v", worker.SecurityContext)
+	}
+	if !slices.Contains(worker.Env, corev1.EnvVar{Name: workload.EnvShimFIFOOwner, Value: "65532"}) {
+		t.Errorf("want %s=65532 in %v", workload.EnvShimFIFOOwner, worker.Env)
+	}
+
+	hardened := containerNamed(t, testBuilder(t).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if hardened.SecurityContext.ReadOnlyRootFilesystem == nil || !*hardened.SecurityContext.ReadOnlyRootFilesystem {
+		t.Error("without a consumer context the workload stays hardened")
+	}
+	for _, e := range hardened.Env {
+		if e.Name == workload.EnvShimFIFOOwner {
+			t.Errorf("a hardened workload shares the sidecar's uid and needs no %s", e.Name)
+		}
 	}
 }
 
