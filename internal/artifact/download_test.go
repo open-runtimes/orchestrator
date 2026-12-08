@@ -110,6 +110,7 @@ func TestDownload_Apply_LeavesNoPartialFile(t *testing.T) {
 // failure must not leak it into the artifact's error, which travels into the
 // callback, the logs and the job status.
 func TestDownload_Apply_RedactsURLCredentialsOnError(t *testing.T) {
+	fastRetries(t)
 	a := &Download{
 		ID:  "dl",
 		In:  "http://127.0.0.1:1/source.tar.gz?X-Amz-Signature=deadbeefsecret&token=hunter2",

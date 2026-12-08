@@ -178,7 +178,7 @@ func (s *GrantSigner) Sign(ctx context.Context, method, rawURL string) (string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("presign %s: status %d", rawURL, resp.StatusCode)
+		return "", &presignStatusError{url: rawURL, statusCode: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header)}
 	}
 	var out presignResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.URL == "" {
@@ -186,6 +186,21 @@ func (s *GrantSigner) Sign(ctx context.Context, method, rawURL string) (string, 
 	}
 	return out.URL, nil
 }
+
+// presignStatusError is the presign service refusing or failing a redemption.
+// It is its own type, not an HTTPStatusError, so a presign 404 can never read
+// as an object that does not exist yet.
+type presignStatusError struct {
+	url        string
+	statusCode int
+	retryAfter time.Duration
+}
+
+func (e *presignStatusError) Error() string {
+	return fmt.Sprintf("presign %s: status %d", e.url, e.statusCode)
+}
+
+func (e *presignStatusError) status() (int, time.Duration) { return e.statusCode, e.retryAfter }
 
 // PresignHandler redeems grants: POST {method, url, grant} answers {url}, a
 // pre-signed URL for exactly that transfer. The grant is the only credential,

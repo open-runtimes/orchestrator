@@ -179,6 +179,10 @@ Download a file from a URL:
 
 - `in` - URL to download from (required)
 - `out` - Path to write to (required)
+- `headers` - Headers sent with the request (optional)
+- `timeoutSeconds` - Timeout for the whole download, retries included (default 300)
+
+A transient failure is retried up to three times, with exponential backoff and jitter: a network error (a DNS, dial or TLS timeout, a refused, reset or dropped connection), a `429` (waiting out its `Retry-After`, capped at 30 seconds) or a `5xx`, whether it came from the download or from redeeming an [S3 grant](#s3-urls). Any other `4xx` fails the artifact at once. A failed attempt leaves nothing at `out`.
 
 ### Write Artifact
 
@@ -336,6 +340,8 @@ Upload a file to a presigned URL:
 
 - `in` - Path to read from (required)
 - `out` - URL to upload to (required)
+- `timeoutSeconds` - Timeout for each attempt (default 300)
+- `retries` - How many times a transient failure is retried (default 3), on the same terms as a download
 
 An `out` ending in `/` uploads the directory `in` instead: each regular file under it goes to `out` plus its path, eight at a time, and any one failing fails the artifact. Symlinks are skipped, and so is any file or directory whose name matches a glob in `excludes`:
 
