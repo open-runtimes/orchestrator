@@ -324,7 +324,7 @@ func TestDirectMode_AnyPortRoutesEveryPortButTheReservedOnes(t *testing.T) {
 	b := New(cfg).bind.Load()
 
 	route := func(port string) (string, bool) {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.Header.Set(workload.HeaderPort, port)
 		return b.target(r, cfg.Target)
 	}
@@ -348,7 +348,7 @@ func TestDirectMode_WithoutAnyPortUndeclaredPortsAreRefused(t *testing.T) {
 	cfg.TargetHost = "127.0.0.1"
 	b := New(cfg).bind.Load()
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r.Header.Set(workload.HeaderPort, "5173")
 	if got, ok := b.target(r, cfg.Target); ok {
 		t.Errorf("undeclared port must be refused, got %q", got)
