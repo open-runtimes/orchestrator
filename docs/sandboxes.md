@@ -364,6 +364,8 @@ curl -sX DELETE 'http://localhost:8080/v1/sandbox/agent-42?save=true'
 # previewToken, to keep its preview links).
 ```
 
+Before the final capture the sandbox stops taking requests (new ones get 503) and waits up to 10 seconds for the ones in flight. The capture is the filesystem as it stands at that point. A process still writing after it, such as a long exec or a background job, is not paused, and anything it writes later is lost when the pod is deleted.
+
 How it works:
 
 - **The sandbox agent does the capture, from inside the sandbox.** Under gVisor the root filesystem's writes live in the sandbox's own memory-backed overlay, which nothing on the host can read as files. The agent records what the image contained when it starts, and a save archives what changed since — new and modified files plus a list of deletions — rather than the whole image.
