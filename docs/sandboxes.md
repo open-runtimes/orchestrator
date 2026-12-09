@@ -290,7 +290,7 @@ Readiness is the primary port's alone: a secondary port that never comes up does
 
 `urls` are agent-side addresses: they share the sandbox's capability token, so anyone holding `s-{token}-5173` can strip the port and reach `/execute`. They are for whoever drives the sandbox, not for sharing.
 
-To share a dev server, configure a **preview domain** (`SANDBOX_PREVIEW_DOMAIN`, chart `sandbox.preview.domain`). Every sandbox is then also given a second, independent 128-bit **preview token**, and every port it listens on gets a public address under it. Ports need not be declared: a dev server started from an exec is reachable as soon as it listens. `previewUrl` is the template; `previewUrls` lists the declared extra ports filled in:
+To share a dev server, configure a **preview domain** (`SANDBOX_PREVIEW_DOMAIN`, chart `sandbox.preview.domain`). Every sandbox is then also given a second, independent 128-bit **preview token**, and every port it listens on gets a public address under it. Ports need not be declared: a dev server started from an exec is reachable as soon as it listens. Nor does it need `--host 0.0.0.0`: on Kubernetes the sidecar shares the sandbox's network namespace and dials loopback, falling back from `127.0.0.1` to `[::1]` when refused, so a server bound to `localhost` (which Node and Bun often resolve to `::1` alone) is served too. On the Docker backend the sidecar is a separate container, so a server there must still bind all interfaces. `previewUrl` is the template; `previewUrls` lists the declared extra ports filled in:
 
 ```json
 {

@@ -11,6 +11,7 @@ import (
 	"orchestrator/internal/workload"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -424,5 +425,65 @@ func TestDirectMode_NothingToMountIsReadyImmediately(t *testing.T) {
 	p := startProxy(t, testConfig(backend.Listener.Addr().String()))
 	if status, _ := get(t, localURL(t, p.AdminAddr(), workload.MountsReadyPath)); status != http.StatusOK {
 		t.Errorf("/mounts-ready with no mounts: got %d, want 200", status)
+	}
+}
+
+// A dev server that binds "localhost" often listens on ::1 alone; the sidecar
+// shares its network namespace and dials 127.0.0.1, so a refused IPv4 dial is
+// retried on [::1].
+func TestLoopbackTransport_FallsBackToIPv6Loopback(t *testing.T) {
+	t.Parallel()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	server := &http.Server{
+		Handler:           http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("v6")) }),
+		ReadHeaderTimeout: time.Second,
+	}
+	go func() { _ = server.Serve(ln) }()
+	t.Cleanup(func() { _ = server.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	// Nothing may listen on 127.0.0.1 at that port for the fallback to be the
+	// path under test.
+	if conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		_ = conn.Close()
+		t.Skip("port also bound on 127.0.0.1")
+	}
+
+	client := &http.Client{Transport: loopbackTransport(), Timeout: 5 * time.Second}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("dial through the IPv6 fallback: %v", err)
+	}
+	defer resp.Body.Close()
+	if body, _ := io.ReadAll(resp.Body); string(body) != "v6" {
+		t.Errorf("body = %q, want v6", body)
+	}
+}
+
+// With nothing listening on either loopback, the dial still fails (a 502).
+func TestLoopbackTransport_RefusedOnBothStaysAnError(t *testing.T) {
+	t.Parallel()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	client := &http.Client{Transport: loopbackTransport(), Timeout: 5 * time.Second}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := client.Do(req); err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected a dial error with nothing listening")
 	}
 }
