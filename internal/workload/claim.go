@@ -44,8 +44,8 @@ const (
 	// HeaderPort names which of the claim's ports a request is for. Set by the
 	// sandbox proxy from the request's hostname and NEVER trusted from a client
 	// — the edge strips any inbound copy. The port is dialed on loopback inside
-	// the claimed pod, so it can only ever reach that pod's own listeners, and
-	// only ports the claim declared.
+	// the claimed pod, so it can only ever reach that pod's own listeners: the
+	// ports the claim declared, or any of them when the claim set AnyPort.
 	HeaderPort = "X-Sandbox-Port"
 )
 
@@ -65,6 +65,11 @@ type ClaimRequest struct {
 	// Only Port is probed for readiness: a secondary port may come up late (a
 	// dev server started from an exec) without ever failing the sandbox.
 	Ports []int `json:"ports,omitempty"`
+	// AnyPort makes every port of the workload reachable via HeaderPort, not
+	// only Ports: a sandbox serves whatever its user starts, on whatever port.
+	// The primary port and the sidecar's own ports stay out of reach. A sidecar
+	// that predates the field ignores it and serves the declared Ports only.
+	AnyPort bool `json:"anyPort,omitempty"`
 	// TimeoutSeconds bounds each proxied request. Nil leaves the sidecar's own
 	// configured default in place; a value of 0 is an EXPLICIT "no bound", for
 	// sessions that are meant to outlive any timeout — a WebSocket terminal, a

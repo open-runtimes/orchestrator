@@ -85,7 +85,7 @@ func run(ctx context.Context) error {
 	// The preview listener is the public one: its own port, so the route that
 	// exposes it to the internet can never reach the agent listener above. It
 	// resolves preview tokens only, and only hosts that name a port, which the
-	// sidecar further checks against the claim's declared extra ports.
+	// sidecar refuses when it is the sandbox's primary (agent) port or its own.
 	if domain := config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""); domain != "" {
 		previews := activator.NewPodTargets(client, activator.PodTargetsConfig{
 			Namespace:  config.GetEnv("KUBE_NAMESPACE", "orchestrator"),

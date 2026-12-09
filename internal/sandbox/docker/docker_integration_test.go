@@ -449,12 +449,16 @@ func TestSandboxExtraPorts(t *testing.T) {
 		t.Errorf("reconstructed preview urls: got %v (%v)", reread, err)
 	}
 
-	// Nothing is listening yet: declared but dead is a 502, undeclared is a 404.
-	if code, _ := do(t, o, "it-ports", addr, http.MethodGet, "/", "", "5173"); code != http.StatusBadGateway {
-		t.Errorf("declared-but-dead port = %d, want 502", code)
+	// Nothing is listening yet. A sandbox routes any port (PROXY_ANY_PORT), so
+	// declared and undeclared alike are a 502; only the sidecar's own ports
+	// are refused with a 404.
+	for _, port := range []string{"5173", "9229"} {
+		if code, _ := do(t, o, "it-ports", addr, http.MethodGet, "/", "", port); code != http.StatusBadGateway {
+			t.Errorf("port %s with nothing listening = %d, want 502", port, code)
+		}
 	}
-	if code, _ := do(t, o, "it-ports", addr, http.MethodGet, "/", "", "9229"); code != http.StatusNotFound {
-		t.Errorf("undeclared port = %d, want 404", code)
+	if code, _ := do(t, o, "it-ports", addr, http.MethodGet, "/", "", strconv.Itoa(workload.DefaultAdminPort)); code != http.StatusNotFound {
+		t.Errorf("sidecar admin port = %d, want 404", code)
 	}
 
 	// Start one from an exec, as a caller would with a dev server: nothing was
@@ -463,7 +467,7 @@ func TestSandboxExtraPorts(t *testing.T) {
 	// exists — the actual use case. Node is the pool image's own runtime; the
 	// sandbox needed no shell tooling of its own.
 	execute(t, o, "it-ports", addr,
-		`node -e 'require("http").createServer((_,res)=>res.end("dev server")).listen(5173)' >/dev/null 2>&1 &
+		`node -e 'const h=require("http");h.createServer((_,res)=>res.end("dev server")).listen(5173);h.createServer((_,res)=>res.end("undeclared")).listen(9229)' >/dev/null 2>&1 &
 sleep 1`)
 
 	// Bound inside the container first — separating "the listener never came up"
@@ -477,6 +481,9 @@ sleep 1`)
 
 	if code, body := do(t, o, "it-ports", addr, http.MethodGet, "/", "", "5173"); code != http.StatusOK || !strings.Contains(body, "dev server") {
 		t.Fatalf("declared port not reachable through the hint: %d %q", code, body)
+	}
+	if code, body := do(t, o, "it-ports", addr, http.MethodGet, "/", "", "9229"); code != http.StatusOK || !strings.Contains(body, "undeclared") {
+		t.Fatalf("undeclared port not reachable through the hint: %d %q", code, body)
 	}
 }
 

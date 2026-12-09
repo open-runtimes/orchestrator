@@ -157,6 +157,11 @@ type Status struct {
 	// be shared, and the agent is not. Absent when no preview domain is
 	// configured or the sandbox declared no extra ports.
 	PreviewURLs map[string]string `json:"previewUrls,omitempty"`
+	// PreviewURL addresses ANY port of the sandbox on the public preview
+	// domain, with "{port}" where the port goes: every port the sandbox listens
+	// on is served there, declared or not, except its primary. Absent when no
+	// preview domain is configured.
+	PreviewURL string `json:"previewUrl,omitempty"`
 	// Image, CPU and Memory are the shape the sandbox is running in — read
 	// back off the pool it was claimed from, or off the request that built its
 	// pod. A caller that did not create this sandbox, or has forgotten what it

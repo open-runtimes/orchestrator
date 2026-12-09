@@ -311,6 +311,50 @@ func TestDirectMode_ExtraPortsFromConfig(t *testing.T) {
 	}
 }
 
+// A sandbox serves whatever its user starts, so AnyPort routes every port of the
+// target host — except the primary (reached without a hint) and the sidecar's
+// own, which a port hint must never be a second way in to.
+func TestDirectMode_AnyPortRoutesEveryPortButTheReservedOnes(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig("10.0.0.7:29999")
+	cfg.TargetHost = "10.0.0.7"
+	cfg.ProxyPort = 8000
+	cfg.AdminPort = 8001
+	cfg.AnyPort = true
+	b := New(cfg).bind.Load()
+
+	route := func(port string) (string, bool) {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+		r.Header.Set(workload.HeaderPort, port)
+		return b.target(r, cfg.Target)
+	}
+
+	for _, port := range []string{"3000", "5173", "80", "65535"} {
+		if got, ok := route(port); !ok || got != "10.0.0.7:"+port {
+			t.Errorf("port %s: got %q (%v), want it routed to the target host", port, got, ok)
+		}
+	}
+	for _, port := range []string{"29999", "8000", "8001", "0", "70000", "x"} {
+		if got, ok := route(port); ok {
+			t.Errorf("port %s must be refused, got %q", port, got)
+		}
+	}
+}
+
+// Without AnyPort (a deployment replica), a port hint reaches only what was declared.
+func TestDirectMode_WithoutAnyPortUndeclaredPortsAreRefused(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig("127.0.0.1:3000")
+	cfg.TargetHost = "127.0.0.1"
+	b := New(cfg).bind.Load()
+
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.Header.Set(workload.HeaderPort, "5173")
+	if got, ok := b.target(r, cfg.Target); ok {
+		t.Errorf("undeclared port must be refused, got %q", got)
+	}
+}
+
 func TestParsePorts(t *testing.T) {
 	t.Parallel()
 	got := parsePorts("5173, 9229 ,,notaport,0,70000")

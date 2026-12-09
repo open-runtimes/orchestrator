@@ -189,6 +189,7 @@ func (o *Orchestrator) awaitServing(ctx context.Context, p *pool.Spec, req *sand
 		URLs:   o.addr.URLs(req.Token, p.Port, req.Ports),
 
 		PreviewURLs: o.preview.PortURLs(req.PreviewToken, req.Ports),
+		PreviewURL:  o.preview.PortURLTemplate(req.PreviewToken),
 
 		Image:  p.Image,
 		CPU:    p.CPU,
@@ -420,6 +421,9 @@ func (o *Orchestrator) startProxy(ctx context.Context, p *pool.Spec, req *sandbo
 	env := []string{
 		workload.EnvTarget + "=" + net.JoinHostPort(workerIP, strconv.Itoa(p.Port)),
 		workload.EnvTargetHost + "=" + workerIP,
+		// A sandbox serves whatever its user starts: every port of the worker
+		// is reachable, not only the declared ones.
+		workload.EnvAnyPort + "=true",
 	}
 	if len(req.Ports) > 0 {
 		env = append(env, workload.EnvExtraPorts+"="+portList(req.Ports))
@@ -509,6 +513,7 @@ func (o *Orchestrator) statusFrom(ctx context.Context, labels map[string]string)
 		status.URLs = o.addr.URLs(token, primary, spec.Ports)
 	}
 	status.PreviewURLs = o.preview.PortURLs(labels[labelPreviewToken], spec.Ports)
+	status.PreviewURL = o.preview.PortURLTemplate(labels[labelPreviewToken])
 	// Recorded at create, so this describes the pod that is running rather than
 	// whatever its pool says today — the pool may have been re-imaged or removed
 	// since. Absent for a sandbox created before the shape was recorded.

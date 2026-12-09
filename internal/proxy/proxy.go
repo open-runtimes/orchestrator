@@ -85,6 +85,11 @@ type binding struct {
 	// not in here is refused, so the header can never widen what the claim
 	// declared.
 	extra map[int]string
+
+	// anyHost is set when the workload asked for every port (Config.AnyPort):
+	// a port not in extra is dialed on this host, unless it is in reserved.
+	anyHost  string
+	reserved map[int]bool
 }
 
 func newBinding(cfg Config) *binding {
@@ -95,8 +100,24 @@ func newBinding(cfg Config) *binding {
 			extra[port] = net.JoinHostPort(cfg.TargetHost, strconv.Itoa(port))
 		}
 	}
+	var anyHost string
+	var reserved map[int]bool
+	if cfg.AnyPort {
+		anyHost = cfg.TargetHost
+		// The primary port is the workload's own API (a sandbox's agent), reached
+		// without a port hint; the sidecar's ports are this proxy. A port hint
+		// must never be a second way in to either.
+		reserved = map[int]bool{cfg.ProxyPort: true, cfg.AdminPort: true}
+		if _, port, err := net.SplitHostPort(cfg.Target); err == nil {
+			if n, err := strconv.Atoi(port); err == nil {
+				reserved[n] = true
+			}
+		}
+	}
 	return &binding{
-		extra: extra,
+		extra:    extra,
+		anyHost:  anyHost,
+		reserved: reserved,
 		reverse: &httputil.ReverseProxy{
 			Rewrite: func(r *httputil.ProxyRequest) {
 				// handleData resolved (and validated) which port this request is
@@ -122,8 +143,9 @@ func newBinding(cfg Config) *binding {
 type targetKey struct{}
 
 // target resolves which upstream address a request is for: the claim's primary
-// port by default, a declared secondary port when workload.HeaderPort names one. An
-// undeclared port is ("", false) — a 404, never a dial.
+// port by default, a declared secondary port when workload.HeaderPort names one,
+// or any other port when the workload asked for every port. An undeclared port,
+// or a reserved one, is ("", false) — a 404, never a dial.
 func (b *binding) target(r *http.Request, primary string) (string, bool) {
 	raw := r.Header.Get(workload.HeaderPort)
 	if raw == "" {
@@ -135,6 +157,9 @@ func (b *binding) target(r *http.Request, primary string) (string, bool) {
 	}
 	if addr, ok := b.extra[port]; ok {
 		return addr, true
+	}
+	if b.anyHost != "" && port > 0 && port <= 65535 && !b.reserved[port] {
+		return net.JoinHostPort(b.anyHost, strconv.Itoa(port)), true
 	}
 	return "", false
 }
