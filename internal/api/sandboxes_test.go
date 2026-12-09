@@ -40,20 +40,20 @@ func (o *stoppingOrchestrator) Stop(_ context.Context, id string) (*workload.Sav
 func (*stoppingOrchestrator) Ready(context.Context) error { return nil }
 func (*stoppingOrchestrator) Close() error                { return nil }
 
-func deleteSandbox(t *testing.T, orch *stoppingOrchestrator, target string) *httptest.ResponseRecorder {
+func serveSandbox(t *testing.T, orch *stoppingOrchestrator, method, target string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	registerSandboxRoutes(mux, func(h http.Handler) http.Handler { return h }, sandbox.NewService(orch, nil, nil))
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodDelete, target, nil))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, target, nil))
 	return rec
 }
 
-func TestDeleteSandbox_SaveStopsAndAnswersWhatWasSaved(t *testing.T) {
+func TestStopSandbox_SavesAndAnswersWhatWasSaved(t *testing.T) {
 	t.Parallel()
 	orch := &stoppingOrchestrator{}
 
-	rec := deleteSandbox(t, orch, "/v1/sandbox/agent?save=true")
+	rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/stop")
 
 	if rec.Code != http.StatusOK || orch.stopped != 1 || orch.deleted != 0 {
 		t.Fatalf("stop: got %d (stopped %d, deleted %d), want 200 after one stop", rec.Code, orch.stopped, orch.deleted)
@@ -64,18 +64,18 @@ func TestDeleteSandbox_SaveStopsAndAnswersWhatWasSaved(t *testing.T) {
 	}
 }
 
-func TestDeleteSandbox_WithoutSaveDeletes(t *testing.T) {
+func TestDeleteSandbox_DeletesWithoutSaving(t *testing.T) {
 	t.Parallel()
 	orch := &stoppingOrchestrator{}
-	if rec := deleteSandbox(t, orch, "/v1/sandbox/agent"); rec.Code != http.StatusNoContent || orch.deleted != 1 || orch.stopped != 0 {
+	if rec := serveSandbox(t, orch, http.MethodDelete, "/v1/sandbox/agent"); rec.Code != http.StatusNoContent || orch.deleted != 1 || orch.stopped != 0 {
 		t.Fatalf("delete: got %d (stopped %d, deleted %d), want 204 after one delete", rec.Code, orch.stopped, orch.deleted)
 	}
 }
 
-func TestDeleteSandbox_SaveOnANonPersistentSandboxConflicts(t *testing.T) {
+func TestStopSandbox_NonPersistentSandboxConflicts(t *testing.T) {
 	t.Parallel()
 	orch := &stoppingOrchestrator{notPersistent: true}
-	if rec := deleteSandbox(t, orch, "/v1/sandbox/agent?save=true"); rec.Code != http.StatusConflict || orch.deleted != 0 {
+	if rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/stop"); rec.Code != http.StatusConflict || orch.deleted != 0 {
 		t.Fatalf("stop non-persistent: got %d (deleted %d), want 409 and the sandbox kept", rec.Code, orch.deleted)
 	}
 }

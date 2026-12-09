@@ -28,7 +28,7 @@ One thing to know before anything else: **exec and files are not part of this AP
 | `GET` | `/v1/sandbox` | List live sandboxes → `200` |
 | `GET` | `/v1/sandbox/{id}` | One sandbox's status → `200` |
 | `DELETE` | `/v1/sandbox/{id}` | Tear it down → `204` |
-| `DELETE` | `/v1/sandbox/{id}?save=true` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200` |
+| `POST` | `/v1/sandbox/{id}/stop` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200` |
 
 All of them require `Authorization: Bearer <API key>` when one is configured, and take `Content-Type: application/json` on writes. Unknown fields in a body are rejected rather than ignored, so a typo fails loudly instead of silently creating a sandbox with defaults.
 
@@ -357,7 +357,7 @@ curl -sX POST http://localhost:8080/v1/sandbox -H 'Content-Type: application/jso
 }'
 
 # Stop: the save is confirmed before the pod goes.
-curl -sX DELETE 'http://localhost:8080/v1/sandbox/agent-42?save=true'
+curl -sX POST http://localhost:8080/v1/sandbox/agent-42/stop
 # {"etag":"\"9b2cf535f27731c974343645a3985328\"","size":48211968}
 
 # Resume: create it again with the same persist object (and the same
@@ -373,7 +373,7 @@ How it works:
 - **The sandbox never holds S3 credentials.** The claim carries a GET and a PUT [grant](jobs.md#artifacts) for exactly the `persist` object, and the agent asks the workload sidecar for a pre-signed URL over loopback (`SANDBOX_PERSIST_ENDPOINT`). Nothing outside the pod can ask, and nothing else in the bucket can be reached. The object must name an S3 profile the sandboxes service has, or the create fails `400`.
 - **A stop that cannot save does not tear down.** It fails, and the sandbox keeps running so the caller can retry rather than lose the files. An idle `stop` that fails retries on the next tick of the idle rule.
 - **Resume is a create.** The orchestrator keeps no record of a stopped sandbox: the `persist` object *is* the stopped sandbox. A resumed sandbox gets a new agent URL (the old one died with its pod) and can be served by a warm pod like any other create.
-- **A plain `DELETE` does not save**, and nothing deletes the `persist` object. Its lifetime belongs to the caller.
+- **`DELETE` does not save**, and nothing deletes the `persist` object. Its lifetime belongs to the caller.
 
 The agent also saves on its own every few minutes while the sandbox runs, so a node failure costs that interval rather than the session.
 
