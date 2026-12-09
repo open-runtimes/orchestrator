@@ -86,6 +86,29 @@ func PodSecurity(operator corev1.PodSecurityContext) *corev1.PodSecurityContext 
 	return &operator
 }
 
+// InstallResources is what an init container that copies a binary into the
+// workspace asks for. Its limits matter beyond the copy: the kubelet sets the
+// pod's own cgroup limit for a resource only when every container, init
+// containers included, declares one. Under gVisor that pod cgroup is the only
+// limit: the whole sandbox runs in it, so per-container limits are not applied
+// on the host, and gVisor reports it as the sandbox's memory and cores.
+func InstallResources() corev1.ResourceRequirements {
+	return corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("10m"),
+			corev1.ResourceMemory: resource.MustParse("16Mi"),
+		},
+		Limits: corev1.ResourceList{
+			corev1.ResourceCPU:    resource.MustParse("500m"),
+			corev1.ResourceMemory: resource.MustParse("64Mi"),
+		},
+	}
+}
+
+// SidecarCPULimit caps a workload sidecar's CPU in a pod whose workload is
+// capped too, so the pod's cgroup gets a CPU limit (InstallResources).
+const SidecarCPULimit = "250m"
+
 // sidecarMemoryLimit caps a workload sidecar's memory, page cache included.
 const sidecarMemoryLimit = "512Mi"
 

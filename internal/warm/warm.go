@@ -92,14 +92,17 @@ type Config struct {
 	WorkerImagePullPolicy  string
 	RunAsUser              int64
 	Overcommit             kube.Overcommit
-	Tolerations            []corev1.Toleration
-	NodeSelector           map[string]string
-	PodSecurityContext     corev1.PodSecurityContext // operator's pod security (kube.PodSecurity)
-	RuntimeClasses         map[string]string         // isolation tier → RuntimeClass (internal/kube)
-	MountAgentPort         int                       // node mount agent's port; 0 mounts from a privileged sidecar (kube.NewMounting)
-	OrphanTTL              time.Duration             // discard claimed-but-unlabeled pods (crashed mid-claim) after this
-	Pin                    *kube.Pin                 // prefers a spec's PlacementKey nodes; nil pins nothing
-	Naming                 Naming
+	// CPULimit caps the workload at its declared cores. Off, it has a cpu
+	// request only and bursts into idle cores (kube.Overcommit).
+	CPULimit           bool
+	Tolerations        []corev1.Toleration
+	NodeSelector       map[string]string
+	PodSecurityContext corev1.PodSecurityContext // operator's pod security (kube.PodSecurity)
+	RuntimeClasses     map[string]string         // isolation tier → RuntimeClass (internal/kube)
+	MountAgentPort     int                       // node mount agent's port; 0 mounts from a privileged sidecar (kube.NewMounting)
+	OrphanTTL          time.Duration             // discard claimed-but-unlabeled pods (crashed mid-claim) after this
+	Pin                *kube.Pin                 // prefers a spec's PlacementKey nodes; nil pins nothing
+	Naming             Naming
 
 	// ReapUnpooled extends the control loop's end-of-life rule to claims whose
 	// pool is not configured — workloads that brought their own pool of one.

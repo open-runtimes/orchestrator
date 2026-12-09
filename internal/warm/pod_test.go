@@ -265,6 +265,46 @@ func TestPoolSpecHash_WorkloadEnv(t *testing.T) {
 	}
 }
 
+// A consumer that caps CPU gets a cpu limit at the declared cores; otherwise
+// the workload keeps a request only and bursts into idle cores.
+func TestBuildPod_CPULimit(t *testing.T) {
+	t.Parallel()
+	capped := containerNamed(t, testBuilder(t, func(c *Config) { c.CPULimit = true }).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if got := capped.Resources.Limits.Cpu().MilliValue(); got != 500 {
+		t.Errorf("cpu limit: want 500m, got %dm", got)
+	}
+	if got := capped.Resources.Limits.Memory().Value(); got != 256*1024*1024 {
+		t.Errorf("memory limit: want 256Mi kept, got %d", got)
+	}
+
+	bursting := containerNamed(t, testBuilder(t).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if _, ok := bursting.Resources.Limits[corev1.ResourceCPU]; ok {
+		t.Errorf("without CPULimit the workload has no cpu limit, got %v", bursting.Resources.Limits)
+	}
+
+	if poolSpecHash(mapperPool(), Config{CPULimit: true}) == poolSpecHash(mapperPool(), Config{}) {
+		t.Error("the hash must cover the cpu cap, or warm pods built before it keep bursting")
+	}
+}
+
+// The kubelet sets the pod's cgroup limit for a resource only when every
+// container declares one, init containers included. Under gVisor that pod
+// cgroup is the only limit on the sandbox, so each container must declare both
+// once CPU is capped.
+func TestBuildPod_EveryContainerDeclaresLimits(t *testing.T) {
+	t.Parallel()
+	builder := testBuilder(t, func(c *Config) {
+		c.CPULimit = true
+		c.Agent = Agent{Image: "agent:latest", Source: "/agent", Dest: "/workspace/.pool/agent"}
+	})
+	pod := builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok")
+	for _, c := range append(slices.Clone(pod.Spec.InitContainers), pod.Spec.Containers...) {
+		if c.Resources.Limits.Cpu().IsZero() || c.Resources.Limits.Memory().IsZero() {
+			t.Errorf("container %s: want cpu and memory limits, got %v", c.Name, c.Resources.Limits)
+		}
+	}
+}
+
 // A consumer can let the workload keep its image's user. The shim then runs as
 // root while the sidecar does not, so it is told whom to hand its FIFO to.
 func TestBuildPod_WorkloadSecurity(t *testing.T) {

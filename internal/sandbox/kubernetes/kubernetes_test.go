@@ -453,6 +453,17 @@ func TestWorkloadSecurity_IsolatedSandboxesKeepTheImageUser(t *testing.T) {
 	}
 }
 
+// A sandbox is held to the cores it was sized for; only jobs and deployment
+// pools burst into idle cores.
+func TestWarmConfig_CapsSandboxCPU(t *testing.T) {
+	t.Parallel()
+	cfg := Config{SandboxDomain: "sandboxes.test"}
+	cfg.applyDefaults()
+	if !cfg.warmConfig().CPULimit {
+		t.Error("sandbox warm pods must cap CPU at the declared cores")
+	}
+}
+
 // The grammar itself is pkg/sandbox's (host_test.go); what this backend owns is
 // that a gateway fronts port 80, so its URLs are bare.
 func TestAddressing_GatewayFrontedURLsAreBare(t *testing.T) {
