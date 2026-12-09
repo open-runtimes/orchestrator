@@ -187,6 +187,10 @@ func (c *tunnelClient) Ready(ctx context.Context, podIP string) bool {
 	return err == nil && status == http.StatusOK
 }
 
+func (c *tunnelClient) Save(context.Context, string, string) (*workload.Saved, error) {
+	return nil, errors.New("save is not exercised here")
+}
+
 func (c *tunnelClient) Requests(ctx context.Context, podIP string) (int64, error) {
 	var stats struct {
 		Requests int64 `json:"requests"`

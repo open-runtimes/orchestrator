@@ -35,6 +35,8 @@ const (
 
 // Config holds configuration for the Kubernetes sandbox orchestrator.
 type Config struct {
+	// Notifier posts sandboxes' end callbacks; nil takes sandbox.NewNotifier.
+	Notifier        *sandbox.Notifier
 	SidecarImage    string // workload-sidecar (proxy) image (set by the caller)
 	ShimImage       string // pool-shim image for the shim-install init container (set by the caller)
 	PresignEndpoint string // service that redeems claims' S3 grants (PRESIGN_ENDPOINT)

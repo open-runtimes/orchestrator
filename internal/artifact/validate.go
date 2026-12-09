@@ -41,6 +41,22 @@ func validateURL(rawURL string) error {
 	return nil
 }
 
+// ValidatePersistURL admits the object a persistent sandbox saves to and
+// restores from: s3://[profile@]bucket/key, naming one object (a key, not a
+// prefix), with no credentials in the URL.
+func ValidatePersistURL(rawURL string) error {
+	if !isS3URL(rawURL) {
+		return errors.New("persist must be an s3:// URL")
+	}
+	if err := validateURL(rawURL); err != nil {
+		return err
+	}
+	if strings.HasSuffix(rawURL, "/") {
+		return errors.New("persist must name one object, not a prefix: s3://bucket/key")
+	}
+	return nil
+}
+
 // validateGitURL admits the URLs clone can serve: http or https, and no
 // userinfo — credentials ride a header, never a string that errors and logs
 // echo verbatim.

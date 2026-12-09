@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"orchestrator/internal/workload"
 )
 
 // Orchestrator materializes sandboxes on a backend. The backend is the source
@@ -27,6 +28,11 @@ type Orchestrator interface {
 	// Delete tears the sandbox down, invalidating its URL. Its pod is
 	// discarded (never reused) and the slot replenished off the request path.
 	Delete(ctx context.Context, id string) error
+
+	// Stop asks a persistent sandbox's agent for a final capture, waits for
+	// its upload, then deletes it as Delete does. A failed save leaves the
+	// sandbox running.
+	Stop(ctx context.Context, id string) (*workload.Saved, error)
 
 	// Ready checks that the backend is reachable.
 	Ready(ctx context.Context) error

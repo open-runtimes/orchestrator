@@ -77,8 +77,23 @@ type Request struct {
 	// PreviewToken addresses the sandbox's extra ports on the public preview
 	// domain, and nothing else: it never reaches the primary port (the agent).
 	// Minted by the service alongside Token and independent of it, so a shared
-	// preview URL reveals nothing about the agent's.
-	PreviewToken string `json:"-"`
+	// preview URL reveals nothing about the agent's. A caller may hand one
+	// back, so a sandbox started again from the same persist destination keeps
+	// the preview links already shared; it is never echoed or stored in the
+	// spec.
+	PreviewToken string `json:"previewToken,omitempty"`
+
+	// Persist is the s3:// object this sandbox's filesystem is kept in. The
+	// agent restores it as the sandbox starts and saves over it on a stop, so a
+	// later sandbox created with the same destination opens where this one
+	// left off. Empty: nothing is kept.
+	Persist string `json:"persist,omitempty"`
+	// IdleAction is what the idle timeout does: delete (the default) or stop,
+	// which saves to Persist first.
+	IdleAction string `json:"idleAction,omitempty"`
+	// Callback receives one event when the sandbox ends: sandbox.stopped or
+	// sandbox.deleted.
+	Callback *Callback `json:"callback,omitempty"`
 }
 
 // Shape is the pod this request describes. The fields below are exactly those
@@ -121,6 +136,12 @@ func (r *Request) Recorded(shape pool.Spec) *Request {
 	recorded.Command = ""
 	recorded.Environment = nil
 	recorded.Artifacts = nil
+	// Credentials: the preview token lives on its own label, the callback key
+	// on its own annotation.
+	recorded.PreviewToken = ""
+	if r.Callback != nil {
+		recorded.Callback = &Callback{URL: r.Callback.URL}
+	}
 
 	return &recorded
 }

@@ -14,13 +14,18 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"orchestrator/internal/apperrors"
+	"orchestrator/internal/artifact"
 	"orchestrator/internal/claim"
+	"orchestrator/internal/config"
 	"orchestrator/internal/kube"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/sandbox"
 	"orchestrator/internal/warm"
 	"orchestrator/internal/workload"
+	"sync"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
@@ -42,6 +47,9 @@ const (
 	LabelPreviewToken = "sandbox.preview-token"
 
 	AnnotationSpec = "sandbox.spec"
+	// AnnotationCallbackKey carries the key the end callback is signed with,
+	// kept off the spec because it is a secret (jobs keep theirs the same way).
+	AnnotationCallbackKey = "sandbox.callback-key"
 
 	ManagedByValue = "sandbox-service"
 )
@@ -66,6 +74,14 @@ type Orchestrator struct {
 	addr   sandbox.Addressing
 	// preview renders the public preview URLs; a zero Domain renders none.
 	preview sandbox.Addressing
+	// notifier posts each sandbox's end to its callback.
+	notifier *sandbox.Notifier
+	// profiles reads the S3 profiles a persist destination must name.
+	profiles func() config.S3Profiles
+	// saving holds the ids of sandboxes whose idle stop is saving off the
+	// reaper's path, so a slow upload neither stalls the other claims nor
+	// starts twice.
+	saving sync.Map
 }
 
 // NewOrchestrator creates a Kubernetes sandbox orchestrator.
@@ -95,6 +111,9 @@ func wireOrchestrator(cs kubernetes.Interface, cfg Config, tune func(*warm.Confi
 		addr:   cfg.addressing(),
 
 		preview: cfg.previewAddressing(),
+
+		notifier: cmp.Or(cfg.Notifier, sandbox.NewNotifier()),
+		profiles: config.LoadS3Profiles,
 	}
 }
 
@@ -110,13 +129,18 @@ func NewPoolManager(client kubernetes.Interface, cfg Config) *warm.Manager {
 // Bare warm inventory is reconciled by the standalone pool-controller.
 func (o *Orchestrator) Start(ctx context.Context) error {
 	return o.warm.RunClaims(ctx, func(ctx context.Context, _, sandboxID string) error {
-		return o.Delete(ctx, sandboxID)
+		return o.idle(ctx, sandboxID)
 	})
 }
 
 // Create claims an exact-shape warm pod when one is configured, otherwise
 // creates the same bare pod directly. Pool choice never changes the request.
 func (o *Orchestrator) Create(ctx context.Context, req *sandbox.Request) (*sandbox.Status, error) {
+	// A destination no profile can grant would only fail once the agent asks
+	// to restore from it, with the sandbox already claimed.
+	if req.Persist != "" && artifact.PersistGrants(req.Persist, o.profiles()) == nil {
+		return nil, apperrors.Validation("persist", "persist names no configured S3 profile")
+	}
 	shape := req.Shape()
 	var p *pool.Pool
 	if req.Pool != "" {
@@ -139,8 +163,9 @@ func (o *Orchestrator) Create(ctx context.Context, req *sandbox.Request) (*sandb
 	var pod *corev1.Pod
 	var err error
 	binding := warm.Binding{
-		Spec:   req.Recorded(shape),
-		Labels: tokenLabels(req),
+		Spec:        req.Recorded(shape),
+		Labels:      tokenLabels(req),
+		Annotations: callbackAnnotations(req),
 	}
 	if p == nil {
 		pod, err = o.warm.CreateClaimed(ctx, &shape, req.ID, claimRequest(&shape, req), binding)
@@ -179,15 +204,35 @@ func tokenLabels(req *sandbox.Request) map[string]string {
 	return labels
 }
 
+// callbackAnnotations keeps the callback's signing key beside the spec, which
+// carries its URL.
+func callbackAnnotations(req *sandbox.Request) map[string]string {
+	if req.Callback == nil || req.Callback.Key == "" {
+		return nil
+	}
+	return map[string]string{AnnotationCallbackKey: req.Callback.Key}
+}
+
 // claimRequest maps the sandbox onto the sidecar claim protocol. The command
 // falls back from the request to the pool to the installed agent — so the usual
 // case is that nobody names one, and the image serves the contract by running
 // the agent the shim dropped in its workspace.
 func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
+	env := req.Environment
+	if req.Persist != "" {
+		// The agent restores the sandbox's filesystem as it starts, from the
+		// sidecar this tells it to ask.
+		env = maps.Clone(req.Environment)
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[workload.EnvPersistEndpoint] = workload.PersistEndpoint()
+	}
 	return &workload.ClaimRequest{
 		ClaimID:     req.ID,
 		Command:     cmp.Or(req.Command, p.Command, agentPath),
-		Environment: req.Environment,
+		Environment: env,
+		Persist:     req.Persist,
 		Artifacts:   req.Artifacts,
 		Port:        p.Port,
 		Ports:       req.Ports,
@@ -311,19 +356,106 @@ func sandboxState(phase warm.Phase) string {
 // only copy of its capability token, so a leaked URL dies with it. The slot is
 // replenished by the control loop, off this path.
 func (o *Orchestrator) Delete(ctx context.Context, id string) error {
-	pods, err := o.warm.Claimed(ctx, "", id)
+	return o.end(ctx, id, sandbox.ReasonDeleted)
+}
+
+// Stop saves a persistent sandbox's filesystem, then deletes it.
+func (o *Orchestrator) Stop(ctx context.Context, id string) (*workload.Saved, error) {
+	pods, err := o.claimed(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return o.saveAndRemove(ctx, pods, sandbox.ReasonDeleted)
+}
+
+// idle is the idle timeout's teardown: a stop for a sandbox that asked for
+// one, a delete otherwise. The reaper visits claims one at a time, so a stop
+// saves in the background and returns at once; a stop whose save fails keeps
+// the pod, and the next tick of the idle rule tries again.
+func (o *Orchestrator) idle(ctx context.Context, id string) error {
+	pods, err := o.claimed(ctx, id)
 	if err != nil {
 		return err
 	}
-	if len(pods) == 0 {
-		return apperrors.NotFound("sandbox", id)
+	if spec := o.spec(&pods[0]); spec.IdleAction == sandbox.IdleStop && spec.Persist != "" {
+		if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+			return nil
+		}
+		go func() {
+			defer o.saving.Delete(id)
+			if _, err := o.saveAndRemove(ctx, pods, sandbox.ReasonIdle); err != nil {
+				slog.Warn("Idle stop failed; the sandbox is kept and retried", "sandboxId", id, "error", err)
+			}
+		}()
+		return nil
 	}
+	return o.end(ctx, id, sandbox.ReasonIdle)
+}
+
+func (o *Orchestrator) saveAndRemove(ctx context.Context, pods []corev1.Pod, reason string) (*workload.Saved, error) {
+	pod := &pods[0]
+	if o.spec(pod).Persist == "" {
+		return nil, apperrors.Conflict("sandbox " + pod.Labels[LabelSandboxID] + " is not persistent: create it with persist to stop it")
+	}
+	saved, err := o.warm.Save(ctx, pod)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.remove(ctx, pods, reason, saved); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// end deletes a sandbox's pods and reports it.
+func (o *Orchestrator) end(ctx context.Context, id, reason string) error {
+	pods, err := o.claimed(ctx, id)
+	if err != nil {
+		return err
+	}
+	return o.remove(ctx, pods, reason, nil)
+}
+
+func (o *Orchestrator) claimed(ctx context.Context, id string) ([]corev1.Pod, error) {
+	pods, err := o.warm.Claimed(ctx, "", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(pods) == 0 {
+		return nil, apperrors.NotFound("sandbox", id)
+	}
+	return pods, nil
+}
+
+// remove deletes the pods, then posts the end callback once.
+func (o *Orchestrator) remove(ctx context.Context, pods []corev1.Pod, reason string, saved *workload.Saved) error {
 	for i := range pods {
 		if err := o.warm.Delete(ctx, pods[i].Name); err != nil {
 			return err
 		}
 	}
+	pod := &pods[0]
+	spec := o.spec(pod)
+	if spec.Callback == nil {
+		return nil
+	}
+	started, _ := time.Parse(time.RFC3339Nano, pod.Annotations[warm.AnnotationReservedAt])
+	o.notifier.Ended(&sandbox.Callback{URL: spec.Callback.URL, Key: pod.Annotations[AnnotationCallbackKey]}, sandbox.Ended{
+		ID:        pod.Labels[LabelSandboxID],
+		Reason:    reason,
+		StartedAt: started,
+		Saved:     saved,
+	})
 	return nil
+}
+
+// spec reads the request a claimed pod was created from.
+func (o *Orchestrator) spec(pod *corev1.Pod) sandbox.Request {
+	var spec sandbox.Request
+	if err := o.warm.Spec(pod, &spec); err != nil {
+		slog.Warn("Undecodable sandbox spec on pod", "pod", pod.Name, "error", err)
+	}
+	return spec
 }
 
 // Ready checks that the K8s API server is reachable.

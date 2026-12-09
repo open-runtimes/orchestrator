@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"orchestrator/internal/config"
@@ -69,6 +70,39 @@ func GrantsFor(artifacts []Artifact, profiles config.S3Profiles) Grants {
 		}
 	}
 	return g
+}
+
+// PersistGrants returns a GET and a PUT grant for one object: a persistent
+// sandbox restores its capture from it and saves the next one over it. Nil
+// when the URL is not a valid persist object (ValidatePersistURL) or names no
+// configured profile.
+func PersistGrants(rawURL string, profiles config.S3Profiles) Grants {
+	if ValidatePersistURL(rawURL) != nil {
+		return nil
+	}
+	var g Grants
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		mac, ok := grant(profiles, objectScope, method, rawURL)
+		if !ok {
+			return nil
+		}
+		if g == nil {
+			g = Grants{}
+		}
+		g[transfer(method, rawURL)] = mac
+	}
+	return g
+}
+
+// Merge returns g with every grant of other added. Either may be nil.
+func (g Grants) Merge(other Grants) Grants {
+	if len(other) == 0 {
+		return g
+	}
+	merged := make(Grants, len(g)+len(other))
+	maps.Copy(merged, g)
+	maps.Copy(merged, other)
+	return merged
 }
 
 // JSON is the grants as the EnvS3Grants value; "" when there are none.

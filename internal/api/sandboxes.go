@@ -22,6 +22,7 @@ func registerSandboxRoutes(mux *http.ServeMux, auth func(http.Handler) http.Hand
 	mux.Handle("GET /v1/sandbox", auth(http.HandlerFunc(h.list)))
 	mux.Handle("GET /v1/sandbox/{id}", auth(http.HandlerFunc(h.get)))
 	mux.Handle("DELETE /v1/sandbox/{id}", auth(http.HandlerFunc(h.remove)))
+	mux.Handle("POST /v1/sandbox/{id}/stop", auth(http.HandlerFunc(h.stop)))
 }
 
 // create handles POST /v1/sandbox. Synchronous by design: a claim is
@@ -68,10 +69,24 @@ func (h *sandboxesHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
+// remove handles DELETE /v1/sandbox/{id}: the sandbox is torn down without a
+// save.
 func (h *sandboxesHandler) remove(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.Delete(r.Context(), r.PathValue("id")); err != nil {
 		handleServiceError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// stop handles POST /v1/sandbox/{id}/stop: the sandbox's filesystem is saved
+// to its persist destination, then it is torn down, and the answer carries
+// what was saved. A save that fails leaves the sandbox running.
+func (h *sandboxesHandler) stop(w http.ResponseWriter, r *http.Request) {
+	saved, err := h.svc.Stop(r.Context(), r.PathValue("id"))
+	if err != nil {
+		handleServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
 }

@@ -58,8 +58,11 @@ type Proxy struct {
 	// mounts holds the claim's runner when it established image mounts, so
 	// shutdown can release them. Nil when nothing was mounted.
 	mounts atomic.Pointer[sidecar.Runner]
+	// persist is the claim's persist object, nil when the sandbox is not kept.
+	persist atomic.Pointer[persistTarget]
 
 	deregisterDelay time.Duration // drainDeregisterDelay; shortened in tests
+	quiesceWait     time.Duration // quiesceWait; shortened in tests
 	// mounter performs the claim's image mounts: the node mount agent's client
 	// when the pod has an agent workspace, otherwise nil for the in-pod one; unit
 	// tests inject a fake, since mounting needs a privileged pod.
@@ -197,6 +200,7 @@ func New(cfg Config) *Proxy {
 	p := &Proxy{
 		cfg:             cfg,
 		deregisterDelay: drainDeregisterDelay,
+		quiesceWait:     quiesceWait,
 	}
 	if cfg.Concurrency > 0 {
 		p.sem = make(chan struct{}, cfg.Concurrency)
@@ -350,8 +354,15 @@ func (p *Proxy) handleData(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	p.accumulate(1)
-	p.requests.Add(1)
 	defer p.accumulate(-1)
+	// Checked again once counted: a request that waited for a slot while a
+	// save closed the data plane must not run during its capture. The save
+	// sets draining before it reads inFlight, so one of the two sees the other.
+	if p.draining.Load() {
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	p.requests.Add(1)
 
 	target, ok := b.target(r, p.cfg.Target)
 	if !ok {
@@ -413,6 +424,8 @@ func (p *Proxy) adminMux() *http.ServeMux {
 	if p.pool != nil {
 		mux.HandleFunc("POST "+workload.ClaimPath, p.handleClaim)
 		mux.HandleFunc("GET "+workload.ClaimStatePath, p.handleClaimState)
+		mux.HandleFunc("POST "+workload.PersistPresignPath, p.handlePersistPresign)
+		mux.HandleFunc("POST "+workload.PersistSavePath, p.handlePersistSave)
 	}
 	return mux
 }

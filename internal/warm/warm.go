@@ -60,7 +60,7 @@ const (
 // straight out of the image that publishes it — no vendoring, no download, and
 // the version is pinned the way every other image is.
 type Agent struct {
-	Image string // image publishing the binary, e.g. ghcr.io/open-runtimes/sandbox:0.2.0
+	Image string // image publishing the binary, e.g. ghcr.io/open-runtimes/sandbox:0.3.0
 	// Source is the binary's path inside that image, Dest where it lands in the
 	// workspace. Dest sits at the workspace root so the copy needs no mkdir, and
 	// therefore no shell in the publishing image.
@@ -165,7 +165,11 @@ type Manager struct {
 type Binding struct {
 	Spec   any
 	Labels map[string]string
-	Owners []metav1.OwnerReference
+	// Annotations are stamped with the spec: per-claim values a consumer
+	// reads back off the pod that do not belong in the spec, such as a
+	// callback's signing key.
+	Annotations map[string]string
+	Owners      []metav1.OwnerReference
 }
 
 // New creates a Manager over the configured pools.
@@ -442,6 +446,7 @@ func (m *Manager) reserve(ctx context.Context, pod *corev1.Pod, claimID string, 
 			m.cfg.Naming.Spec:    string(encoded),
 			AnnotationReservedAt: time.Now().UTC().Format(time.RFC3339Nano),
 		}
+		maps.Copy(patch.Metadata.Annotations, binding.Annotations)
 		patch.Metadata.OwnerReferences = binding.Owners
 		body, marshalErr := json.Marshal(patch)
 		if marshalErr != nil {
@@ -640,4 +645,22 @@ func (r recorder) RecordPoolPoisoned(ctx context.Context, id string) {
 
 func (r recorder) RecordPoolBurst(ctx context.Context, id, policy string) {
 	r.m.RecordPoolBurst(ctx, r.kind, id, policy)
+}
+
+// Save asks a claimed pod's workload for a final filesystem capture and
+// returns once it is uploaded. The pod keeps running: deleting it is the
+// caller's next step, and a failed save leaves it in place to be retried.
+func (m *Manager) Save(ctx context.Context, pod *corev1.Pod) (*workload.Saved, error) {
+	if pod.Status.PodIP == "" {
+		return nil, apperrors.Conflict("sandbox is not serving yet")
+	}
+	key, err := m.claimKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, err := m.sc.Save(ctx, pod.Status.PodIP, deriveClaimToken(key, pod.Name))
+	if err != nil {
+		return nil, apperrors.Internal("kubernetes.save", err)
+	}
+	return saved, nil
 }

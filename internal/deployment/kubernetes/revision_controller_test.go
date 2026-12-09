@@ -44,6 +44,9 @@ func (f *revisionPoolSidecar) State(context.Context, string) (*workload.ClaimSta
 }
 func (f *revisionPoolSidecar) Ready(context.Context, string) bool            { return !f.notReady }
 func (*revisionPoolSidecar) Requests(context.Context, string) (int64, error) { return 0, nil }
+func (*revisionPoolSidecar) Save(_ context.Context, _, _ string) (*workload.Saved, error) {
+	return &workload.Saved{}, nil
+}
 
 func TestRevisionClaimsWarmPoolPod(t *testing.T) {
 	o, cs := newTestOrchestrator(t)

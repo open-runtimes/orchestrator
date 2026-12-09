@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"orchestrator/internal/sandbox"
 	"orchestrator/internal/workload"
 	"strconv"
 	"time"
@@ -71,6 +72,7 @@ func (o *Orchestrator) reapIdle(ctx context.Context, marks map[string]idleMark) 
 		if o.now().Sub(mark.at) > time.Duration(spec.IdleTimeoutSeconds)*time.Second {
 			slog.Info("Tearing down idle sandbox", "sandboxId", id)
 			o.cleanup(ctx, id)
+			o.ended(&vol, sandbox.ReasonIdle)
 		}
 	}
 	for id := range marks {

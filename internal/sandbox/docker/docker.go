@@ -53,6 +53,8 @@ type Orchestrator struct {
 	stop   context.CancelFunc
 	// preview renders the public preview URLs; a zero Domain renders none.
 	preview sandbox.Addressing
+	// notifier posts each sandbox's end to its callback.
+	notifier *sandbox.Notifier
 
 	// now and tick are shrunk (and frozen) by tests.
 	now  func() time.Time
@@ -73,7 +75,8 @@ func NewOrchestrator(_ context.Context, cfg Config) (*Orchestrator, error) {
 		now:    time.Now,
 		tick:   reapTick,
 
-		preview: cfg.previewAddressing(),
+		preview:  cfg.previewAddressing(),
+		notifier: cmp.Or(cfg.Notifier, sandbox.NewNotifier()),
 	}, nil
 }
 
@@ -111,6 +114,12 @@ func (o *Orchestrator) Create(ctx context.Context, req *sandbox.Request) (*sandb
 	// code the tier was chosen to contain — so refuse it instead.
 	if req.RuntimeClass != "" && req.RuntimeClass != deployment.RuntimeClassRunc {
 		return nil, apperrors.Validation("runtimeClass", "runtimeClass tiers require the Kubernetes backend")
+	}
+	// Persistence needs the agent's sidecar to hold S3 grants for the capture
+	// and serve them on the pod's loopback, which only the Kubernetes pod
+	// shape provides.
+	if req.Persist != "" {
+		return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
 	}
 	if _, err := o.client.VolumeInspect(ctx, volumeName(req.ID), client.VolumeInspectOptions{}); err == nil {
 		return nil, apperrors.Conflict("sandbox " + req.ID + " already exists")
@@ -617,14 +626,35 @@ func (o *Orchestrator) reachable(ctx context.Context, ip string) bool {
 // Delete tears the sandbox down: its containers and the volume that carries its
 // token, so a leaked URL dies with it.
 func (o *Orchestrator) Delete(ctx context.Context, id string) error {
-	if _, err := o.client.VolumeInspect(ctx, volumeName(id), client.VolumeInspectOptions{}); err != nil {
+	inspected, err := o.client.VolumeInspect(ctx, volumeName(id), client.VolumeInspectOptions{})
+	if err != nil {
 		if cerrdefs.IsNotFound(err) {
 			return apperrors.NotFound("sandbox", id)
 		}
 		return apperrors.Internal("docker.inspectVolume", err)
 	}
 	o.cleanup(ctx, id)
+	o.ended(&inspected.Volume, sandbox.ReasonDeleted)
 	return nil
+}
+
+// Stop is refused: no sandbox on this backend is persistent.
+func (o *Orchestrator) Stop(context.Context, string) (*workload.Saved, error) {
+	return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
+}
+
+// ended posts a sandbox's end callback from its volume's labels.
+func (o *Orchestrator) ended(vol *volume.Volume, reason string) {
+	spec, err := parseSpec(vol.Labels[labelSpec])
+	if err != nil || spec.Callback == nil {
+		return
+	}
+	started, _ := time.Parse(time.RFC3339, vol.CreatedAt)
+	o.notifier.Ended(&sandbox.Callback{URL: spec.Callback.URL, Key: vol.Labels[labelCallbackKey]}, sandbox.Ended{
+		ID:        vol.Labels[labelID],
+		Reason:    reason,
+		StartedAt: started,
+	})
 }
 
 // Ready checks that the daemon is reachable.
