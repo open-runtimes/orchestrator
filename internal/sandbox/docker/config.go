@@ -22,6 +22,8 @@ const (
 
 // Config holds configuration for the Docker sandbox orchestrator.
 type Config struct {
+	// Notifier posts sandboxes' end callbacks; nil takes sandbox.NewNotifier.
+	Notifier        *sandbox.Notifier
 	SidecarImage    string // workload-sidecar (proxy) image (set by the caller)
 	JobSidecarImage string // job-sidecar image for artifact materialization
 	// AgentImage publishes the binary that serves the sandbox contract; it is

@@ -1,0 +1,139 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"orchestrator/internal/artifact"
+	"orchestrator/internal/workload"
+	"strconv"
+	"strings"
+)
+
+// persistTarget is the claim's persist object and what pre-signs it. Set by
+// the claim before the workload is signalled, so the agent can restore from it
+// as soon as it starts.
+type persistTarget struct {
+	url    string
+	signer artifact.Signer
+	// agent is the workload's own address: host:port of the claim's primary.
+	agent string
+}
+
+// armPersist records the claim's persist object. A claim without one leaves
+// both persist routes answering 404.
+func (p *Proxy) armPersist(req workload.ClaimRequest) {
+	if req.Persist == "" {
+		return
+	}
+	p.persist.Store(&persistTarget{
+		url:    req.Persist,
+		signer: &artifact.GrantSigner{Endpoint: p.cfg.PresignEndpoint, Grants: req.S3Grants},
+		agent:  net.JoinHostPort(p.cfg.TargetHost, strconv.Itoa(req.Port)),
+	})
+}
+
+// handlePersistPresign answers the workload's request for a transfer URL
+// (POST workload.PersistPresignPath). Only the pod itself may ask: the URL
+// reaches the sandbox's own capture and nothing else, but it is the
+// workload's to use, so a caller from outside the pod is refused.
+func (p *Proxy) handlePersistPresign(w http.ResponseWriter, r *http.Request) {
+	if !fromLoopback(r) {
+		http.Error(w, "persist URLs are served to the pod only", http.StatusForbidden)
+		return
+	}
+	target := p.persist.Load()
+	if target == nil {
+		http.Error(w, "this sandbox is not persistent", http.StatusNotFound)
+		return
+	}
+	var ask workload.PersistPresign
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&ask); err != nil {
+		http.Error(w, "decode request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	method := strings.ToUpper(ask.Method)
+	if method != http.MethodGet && method != http.MethodPut {
+		http.Error(w, "method must be GET or PUT", http.StatusBadRequest)
+		return
+	}
+	signed, err := target.signer.Sign(r.Context(), method, target.url)
+	if err != nil {
+		http.Error(w, "presign: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, http.StatusOK, workload.PersistURL{URL: signed})
+}
+
+// handlePersistSave asks the workload for a final capture and relays its
+// answer (POST workload.PersistSavePath). The control plane calls it before
+// deleting a sandbox it is stopping, with the pod's claim token: a save writes
+// over the sandbox's only copy, so it is not left open to the cluster.
+func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
+	if !p.pool.authorized(r) {
+		http.Error(w, "invalid claim token", http.StatusUnauthorized)
+		return
+	}
+	target := p.persist.Load()
+	if target == nil {
+		http.Error(w, "this sandbox is not persistent", http.StatusNotFound)
+		return
+	}
+	// The caller's deadline bounds the save; a disconnect cancels it.
+	saved, status, err := saveWorkload(r.Context(), target.agent)
+	if err != nil {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+// saveWorkload POSTs the agent's persist route and decodes its result. The
+// status is what to answer the caller with when it fails.
+func saveWorkload(ctx context.Context, agent string) (*workload.Saved, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+agent+workload.AgentPersistPath, nil)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, http.StatusBadGateway, &saveError{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
+	}
+	var saved workload.Saved
+	if err := json.NewDecoder(resp.Body).Decode(&saved); err != nil {
+		return nil, http.StatusBadGateway, err
+	}
+	return &saved, http.StatusOK, nil
+}
+
+type saveError struct {
+	status int
+	body   string
+}
+
+func (e *saveError) Error() string {
+	return "workload save failed with status " + strconv.Itoa(e.status) + ": " + e.body
+}
+
+// fromLoopback reports whether a request came from inside the pod.
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

@@ -68,7 +68,19 @@ func (h *sandboxesHandler) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, status)
 }
 
+// remove handles DELETE /v1/sandbox/{id}. With ?save=true it is a stop: the
+// sandbox's filesystem is saved to its persist destination first, and the
+// answer carries what was saved. A save that fails leaves the sandbox running.
 func (h *sandboxesHandler) remove(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("save") == "true" {
+		saved, err := h.svc.Stop(r.Context(), r.PathValue("id"))
+		if err != nil {
+			handleServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, saved)
+		return
+	}
 	if err := h.svc.Delete(r.Context(), r.PathValue("id")); err != nil {
 		handleServiceError(w, r, err)
 		return

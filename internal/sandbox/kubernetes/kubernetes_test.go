@@ -39,6 +39,13 @@ type fakeSidecar struct {
 	// could not otherwise reach — mid-wait, with the pod claimed and serving
 	// nothing yet.
 	onReady func()
+	// saves counts Save calls by pod IP; saveErr fails them.
+	saves   map[string]int
+	saveErr error
+	// reportClaims makes State answer with the pod's last claim, as a live
+	// sidecar does; without it every claim reads as an abandoned reservation.
+	reportClaims bool
+	claims       map[string]string
 }
 
 func newFakeSidecar() *fakeSidecar {
@@ -56,10 +63,19 @@ func (f *fakeSidecar) Claim(_ context.Context, podIP, _ string, req *workload.Cl
 		return &claim.Poison{Msg: "artifacts failed: boom"}
 	}
 	f.last = req
+	if f.claims == nil {
+		f.claims = map[string]string{}
+	}
+	f.claims[podIP] = req.ClaimID
 	return nil
 }
 
 func (f *fakeSidecar) State(_ context.Context, podIP string) (*workload.ClaimState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.claims[podIP]; ok && f.reportClaims {
+		return &workload.ClaimState{Claimed: true, ClaimID: id}, nil
+	}
 	return &workload.ClaimState{}, nil
 }
 
@@ -76,6 +92,19 @@ func (f *fakeSidecar) Requests(_ context.Context, podIP string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests[podIP], nil
+}
+
+func (f *fakeSidecar) Save(_ context.Context, podIP, _ string) (*workload.Saved, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return nil, f.saveErr
+	}
+	if f.saves == nil {
+		f.saves = map[string]int{}
+	}
+	f.saves[podIP]++
+	return &workload.Saved{ETag: "etag-" + podIP, Size: 42}, nil
 }
 
 // testPool is a pool over a plain runtime image: it names no command, so the

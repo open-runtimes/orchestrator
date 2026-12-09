@@ -57,6 +57,8 @@ type Proxy struct {
 	// mounts holds the claim's runner when it established image mounts, so
 	// shutdown can release them. Nil when nothing was mounted.
 	mounts atomic.Pointer[sidecar.Runner]
+	// persist is the claim's persist object, nil when the sandbox is not kept.
+	persist atomic.Pointer[persistTarget]
 
 	deregisterDelay time.Duration // drainDeregisterDelay; shortened in tests
 	// mounter performs the claim's image mounts: the node mount agent's client
@@ -385,6 +387,8 @@ func (p *Proxy) adminMux() *http.ServeMux {
 	if p.pool != nil {
 		mux.HandleFunc("POST "+workload.ClaimPath, p.handleClaim)
 		mux.HandleFunc("GET "+workload.ClaimStatePath, p.handleClaimState)
+		mux.HandleFunc("POST "+workload.PersistPresignPath, p.handlePersistPresign)
+		mux.HandleFunc("POST "+workload.PersistSavePath, p.handlePersistSave)
 	}
 	return mux
 }

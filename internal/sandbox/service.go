@@ -84,6 +84,9 @@ func (s *Service) Create(ctx context.Context, req *Request) (*Status, error) {
 	if err := s.validate(req, &shape); err != nil {
 		return nil, err
 	}
+	if err := validatePersistence(req); err != nil {
+		return nil, err
+	}
 	token, err := mintToken()
 	if err != nil {
 		return nil, apperrors.Internal("sandbox.mintToken", err)
@@ -91,12 +94,16 @@ func (s *Service) Create(ctx context.Context, req *Request) (*Status, error) {
 	req.Token = token
 	// A second, independent token for the public preview hosts. Minted for
 	// every sandbox, cheap as it is, so one created without a preview domain
-	// configured still carries one if the domain is added while it runs.
-	previewToken, err := mintToken()
-	if err != nil {
-		return nil, apperrors.Internal("sandbox.mintToken", err)
+	// configured still carries one if the domain is added while it runs. A
+	// caller resuming a kept sandbox hands back the one it was given, so the
+	// preview links it shared keep working.
+	if req.PreviewToken == "" {
+		previewToken, err := mintToken()
+		if err != nil {
+			return nil, apperrors.Internal("sandbox.mintToken", err)
+		}
+		req.PreviewToken = previewToken
 	}
-	req.PreviewToken = previewToken
 
 	// The sandbox's URL is a secret, so it is never logged — the id is.
 	logger := slog.With("poolId", req.Pool, "sandboxId", req.ID)
@@ -135,6 +142,19 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	slog.Info("Sandbox deleted", "sandboxId", id)
 	return nil
+}
+
+// Stop saves a persistent sandbox's filesystem to its persist destination,
+// then tears it down. The save is confirmed before the pod goes: a stop that
+// cannot save fails and leaves the sandbox running, so its caller can retry
+// rather than lose the files.
+func (s *Service) Stop(ctx context.Context, id string) (*workload.Saved, error) {
+	saved, err := s.orchestrator.Stop(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("Sandbox stopped", "sandboxId", id, "size", saved.Size)
+	return saved, nil
 }
 
 // validateSource validates the complete pod shape every caller submits. Pools

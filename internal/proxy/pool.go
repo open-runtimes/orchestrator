@@ -148,6 +148,10 @@ func (p *Proxy) claim(ctx context.Context, req workload.ClaimRequest) error {
 		return errors.Join(errors.New("pod began shutting down while the claim was materializing"), runner.Release())
 	}
 
+	// Before the signal: the agent restores its filesystem as it starts, so
+	// the persist routes must already answer.
+	p.armPersist(req)
+
 	if err := p.pool.signalShim(ctx, workload.ShimExec{
 		Command:     req.Command,
 		Environment: req.Environment,

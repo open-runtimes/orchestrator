@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"orchestrator/internal/artifact"
@@ -11,6 +12,7 @@ import (
 	"orchestrator/internal/config"
 	"orchestrator/internal/workload"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,7 +33,15 @@ type Client interface {
 	// Requests reads the sidecar's cumulative accepted-request counter — the
 	// idle-teardown signal (a zero delta across a window means idle).
 	Requests(ctx context.Context, podIP string) (int64, error)
+	// Save asks the claimed workload for a final filesystem capture through
+	// its sidecar, authenticated with the pod's bearer token, and waits for
+	// the upload to finish.
+	Save(ctx context.Context, podIP, token string) (*workload.Saved, error)
 }
+
+// saveTimeout bounds a save: a walk of the sandbox's filesystem plus an
+// upload of what changed, which a large workspace takes minutes over.
+const saveTimeout = 15 * time.Minute
 
 // httpClient talks to sidecar admin ports directly by pod IP.
 type httpClient struct {
@@ -55,7 +65,11 @@ func adminURL(podIP, path string) string {
 
 func (c *httpClient) Claim(ctx context.Context, podIP, token string, req *workload.ClaimRequest) error {
 	granted := *req
-	granted.S3Grants = artifact.GrantsFor(req.Artifacts, c.s3())
+	profiles := c.s3()
+	granted.S3Grants = artifact.GrantsFor(req.Artifacts, profiles)
+	if req.Persist != "" {
+		granted.S3Grants = granted.S3Grants.Merge(artifact.PersistGrants(req.Persist, profiles))
+	}
 	return c.poster.Post(ctx, claim.Unit{Addr: podIP, Token: token}, &granted)
 }
 
@@ -88,6 +102,32 @@ func (c *httpClient) Requests(ctx context.Context, podIP string) (int64, error) 
 		return 0, err
 	}
 	return stats.Requests, nil
+}
+
+func (c *httpClient) Save(ctx context.Context, podIP, token string) (*workload.Saved, error) {
+	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, adminURL(podIP, workload.PersistSavePath), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	// The request's own context bounds it; the shared client's 10s would cut
+	// every save short.
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("save: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var saved workload.Saved
+	if err := json.NewDecoder(resp.Body).Decode(&saved); err != nil {
+		return nil, fmt.Errorf("save: %w", err)
+	}
+	return &saved, nil
 }
 
 func (c *httpClient) getJSON(ctx context.Context, url string, out any) error {

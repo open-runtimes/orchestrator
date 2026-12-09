@@ -80,6 +80,10 @@ type ClaimRequest struct {
 	// S3Grants let the claimed pod have its artifacts' s3:// URLs pre-signed:
 	// the claimant mints them as the claim is sent, so a warm pod holds no key.
 	S3Grants artifact.Grants `json:"s3Grants,omitempty"`
+	// Persist is the s3:// object the workload's filesystem capture lives in.
+	// The claimant grants it GET and PUT; the sidecar serves those to the
+	// workload at PersistPresignPath. Empty for a sandbox that is not kept.
+	Persist string `json:"persist,omitempty"`
 }
 
 // ClaimState is the sidecar's authoritative claim record.

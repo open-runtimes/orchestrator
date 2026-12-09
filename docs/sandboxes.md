@@ -28,6 +28,7 @@ One thing to know before anything else: **exec and files are not part of this AP
 | `GET` | `/v1/sandbox` | List live sandboxes → `200` |
 | `GET` | `/v1/sandbox/{id}` | One sandbox's status → `200` |
 | `DELETE` | `/v1/sandbox/{id}` | Tear it down → `204` |
+| `DELETE` | `/v1/sandbox/{id}?save=true` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200` |
 
 All of them require `Authorization: Bearer <API key>` when one is configured, and take `Content-Type: application/json` on writes. Unknown fields in a body are rejected rather than ignored, so a typo fails loudly instead of silently creating a sandbox with defaults.
 
@@ -67,6 +68,10 @@ curl -X POST http://localhost:8080/v1/sandbox \
 | `artifacts` | array | — | Materialized into the workspace before the sandbox reports ready. Same schema as [job artifacts](jobs.md#artifacts), except [`mount`](jobs.md#mount-artifact). See [artifacts](#artifacts). |
 | `timeoutSeconds` | int | `300` | Bounds each request to the sandbox's URL. `0` means **no bound**, for sessions meant to outlive one. Max `3600`. |
 | `idleTimeoutSeconds` | int | `0` | Tear the sandbox down after this long with no traffic. `0` = live until `DELETE`. |
+| `persist` | string | — | An `s3://` object this sandbox restores its filesystem from when it starts and saves it to when it [stops](#stop-and-resume). Kubernetes backend only. |
+| `idleAction` | string | `delete` | What `idleTimeoutSeconds` does: `delete`, or `stop` (save first; needs `persist`). |
+| `previewToken` | string | minted | The [preview token](#preview-urls) to serve this sandbox under: 32 lowercase hex characters. Pass the one a stopped sandbox had to keep its preview links working on resume. |
+| `callback` | object | — | `{"url", "key"}`: where each teardown is [reported](#end-callbacks), signed with `key`. |
 | `placementKey` | string | — | With `sandbox.workload.pinNodes`, sandboxes with the same key prefer the same nodes ([pinning](operations.md#resource-model)). Soft, and only for a sandbox no warm pool serves. |
 
 The response is a **sandbox status**, the same shape every read returns:
@@ -339,7 +344,52 @@ sandbox:
 
 If that operator shape is absent, the requested pod is created directly. Storage is never silently dropped.
 
-Nothing is checkpointed and there is no suspend/resume — a sandbox is either running or gone. Anything worth keeping goes in a pool volume, or gets read out through `/files` before teardown.
+### Stop and resume
+
+A sandbox created with `persist` can be stopped and started again with its files where it left them. The whole writable filesystem is kept — the workspace, the home directory, and whatever was installed into the image's own paths (`apt install`, `pip install`, global npm packages) — but not memory: running processes do not survive a stop, so a resumed sandbox starts its dev server again.
+
+```bash
+# Create, naming where its filesystem lives between runs.
+curl -sX POST http://localhost:8080/v1/sandbox -H 'Content-Type: application/json' -d '{
+  "id": "agent-42", "image": "node:22-slim", "port": 3000, "cpu": 1, "memory": 1024,
+  "persist": "s3://sandboxes/agent-42.tar",
+  "idleTimeoutSeconds": 900, "idleAction": "stop"
+}'
+
+# Stop: the save is confirmed before the pod goes.
+curl -sX DELETE 'http://localhost:8080/v1/sandbox/agent-42?save=true'
+# {"etag":"\"9b2cf535f27731c974343645a3985328\"","size":48211968}
+
+# Resume: create it again with the same persist object (and the same
+# previewToken, to keep its preview links).
+```
+
+How it works:
+
+- **The sandbox agent does the capture, from inside the sandbox.** Under gVisor the root filesystem's writes live in the sandbox's own memory-backed overlay, which nothing on the host can read as files. The agent records what the image contained when it starts, and a save archives what changed since — new and modified files plus a list of deletions — rather than the whole image.
+- **Restore happens before the sandbox reports `ready`**, so the first command sees the restored files. A `persist` object that does not exist yet is a first run, not an error.
+- **The sandbox never holds S3 credentials.** The claim carries a GET and a PUT [grant](jobs.md#artifacts) for exactly the `persist` object, and the agent asks the workload sidecar for a pre-signed URL over loopback (`SANDBOX_PERSIST_ENDPOINT`). Nothing outside the pod can ask, and nothing else in the bucket can be reached. The object must name an S3 profile the sandboxes service has, or the create fails `400`.
+- **A stop that cannot save does not tear down.** It fails, and the sandbox keeps running so the caller can retry rather than lose the files. An idle `stop` that fails retries on the next tick of the idle rule.
+- **Resume is a create.** The orchestrator keeps no record of a stopped sandbox: the `persist` object *is* the stopped sandbox. A resumed sandbox gets a new agent URL (the old one died with its pod) and can be served by a warm pod like any other create.
+- **A plain `DELETE` does not save**, and nothing deletes the `persist` object. Its lifetime belongs to the caller.
+
+The agent also saves on its own every few minutes while the sandbox runs, so a node failure costs that interval rather than the session.
+
+### End callbacks
+
+With a `callback`, every teardown — `DELETE`, a stop, or the idle timeout — posts one [CloudEvent](callbacks.md), signed in `X-Signature-256` with the callback's `key`:
+
+| `type` | When |
+| --- | --- |
+| `sandbox.stopped` | Saved, then torn down. `data.saved` is the capture. |
+| `sandbox.deleted` | Torn down without a save. |
+
+```json
+{"id": "agent-42", "reason": "idle", "startedAt": "2026-12-09T10:00:00Z", "endedAt": "2026-12-09T10:41:12Z",
+ "saved": {"etag": "\"9b2c…\"", "size": 48211968}}
+```
+
+`reason` is `idle` or `deleted`. `startedAt` and `endedAt` bound how long it ran, which is what a caller meters. Delivery is best-effort with a few retries, so treat it as a prompt to reconcile, not a ledger. The callback URL is kept on the pod's stored spec; its key, a secret, is kept apart from it.
 
 ## Isolation
 
@@ -358,7 +408,7 @@ Untrusted, model-generated code is the expected workload here, so `gvisor` or `k
 
 A create returns once the sandbox is `ready` or `failed`; `creating` is what a concurrent read sees in between. There is no path back from `failed` — create another.
 
-`idleTimeoutSeconds` tears the sandbox down after that long with no traffic (`0` = live until `DELETE`). Traffic on any port counts. It is request-time policy and is never changed by pool selection.
+`idleTimeoutSeconds` tears the sandbox down after that long with no traffic (`0` = live until `DELETE`); with `idleAction: stop` it [saves](#stop-and-resume) first. Traffic on any port counts. It is request-time policy and is never changed by pool selection.
 
 As with Revision claims, a used pod is **never reused** — teardown discards it and the pool replenishes with a fresh one.
 
@@ -575,10 +625,10 @@ Proxy authentication — a per-sandbox bearer token the proxy requires — remai
 
 ### Deliberately out of scope
 
-**Suspend/resume.** It requires owning per-sandbox PVC lifecycle, quota, and cleanup, and a resume cannot use warm-pool claiming, so it needs a second, slower creation path. Ephemeral workspaces plus pool-level volumes cover the agent use case.
+**Memory snapshots.** [Stop and resume](#stop-and-resume) keeps the filesystem, not running processes. gVisor can checkpoint a whole sandbox, but restoring one has no supported Kubernetes path yet and a checkpoint only restores under the same `runsc` build, so it would pin sandboxes to node images.
 
-**Per-sandbox managed storage.** Same reasoning, plus the warm-pod constraint: pool `volumes` attach storage whose lifecycle someone else owns, which is exactly why they are cheap, and a live pod's mounts cannot be changed at claim time regardless. There is a cheaper shape that gets most of the way — restore by mounting a filesystem image at create, snapshot by archiving and uploading at teardown, with S3 as the store and no PVC lifecycle to own. See [sandbox mounts and shutdown artifacts](design/sandbox-mounts-and-shutdown-artifacts.md).
+**Per-sandbox managed storage.** A PVC per sandbox means owning its lifecycle, quota and cleanup, and a live pod's mounts cannot be changed at claim time, so it could never be served warm. [Stop and resume](#stop-and-resume) takes the cheaper shape instead: S3 as the store, restored into the pod and saved out of it by the agent, with no PVC to own. Pool `volumes` still attach storage whose lifecycle someone else owns. See also [sandbox mounts and shutdown artifacts](design/sandbox-mounts-and-shutdown-artifacts.md).
 
 **A sandbox network policy.** Untrusted code with default-open egress is the real exposure. The workload-namespace policy blocks the cloud metadata endpoint and default-denies ingress, but a sandbox-specific default-deny egress is a platform concern spanning pools and deployments too — its own change, not this one.
 
-**Callbacks.** A sandbox has no lifecycle event worth delivering asynchronously: creation is synchronous and sub-second, and what happens *inside* it is between you and the contract. [Jobs and deployments](callbacks.md) emit events because their work outlives the request that started it.
+**Lifecycle callbacks beyond the end.** Creation is synchronous and sub-second, and what happens *inside* a sandbox is between you and the contract, so the only event is its [end](#end-callbacks): an idle teardown happens with no request to answer.
