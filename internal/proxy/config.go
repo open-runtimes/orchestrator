@@ -26,8 +26,12 @@ type Config struct {
 	// workload.HeaderPort. Direct mode takes them from the environment; pool mode takes
 	// them from the claim.
 	ExtraPorts []int
-	ProxyPort  int
-	AdminPort  int
+	// AnyPort makes every port on the target host addressable via
+	// workload.HeaderPort, except the primary and the sidecar's own. Direct
+	// mode takes it from the environment; pool mode from the claim.
+	AnyPort   bool
+	ProxyPort int
+	AdminPort int
 
 	// Mounts reports that this pod can establish image mounts: the sidecar runs
 	// privileged and the workspace carries propagation. Set by the backend for
@@ -92,6 +96,7 @@ func LoadConfigFromEnv() Config {
 		ClaimToken: config.GetEnv(workload.EnvClaimToken, ""),
 		TargetHost: config.GetEnv(workload.EnvTargetHost, "127.0.0.1"),
 		ExtraPorts: parsePorts(config.GetEnv(workload.EnvExtraPorts, "")),
+		AnyPort:    config.GetEnv(workload.EnvAnyPort, "") == "true",
 		Workspace:  config.Workspace(),
 
 		PresignEndpoint: config.GetEnv(artifact.EnvPresignEndpoint, ""),

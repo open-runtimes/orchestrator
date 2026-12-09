@@ -74,6 +74,19 @@ func (a Addressing) PortURL(token string, port int) string {
 	return a.addressed(a.Host(token, port))
 }
 
+// PortPlaceholder stands for the port in PortURLTemplate.
+const PortPlaceholder = "{port}"
+
+// PortURLTemplate addresses any port of a sandbox, with PortPlaceholder where
+// the port goes: the form for a sandbox that serves whatever ports its user
+// starts, which no list made at create time could name.
+func (a Addressing) PortURLTemplate(token string) string {
+	if token == "" || a.Domain == "" {
+		return ""
+	}
+	return a.addressed(a.prefix() + token + "-" + PortPlaceholder + "." + a.Domain)
+}
+
 // URLs addresses every port a sandbox serves, keyed by port number, so a caller
 // never has to assemble a hostname itself.
 func (a Addressing) URLs(token string, primary int, ports []int) map[string]string {

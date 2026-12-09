@@ -187,6 +187,7 @@ func (p *Proxy) arm(req workload.ClaimRequest) {
 	}
 	// Secondary ports are addressable but never probed — see workload.ClaimRequest.Ports.
 	cfg.ExtraPorts = req.Ports
+	cfg.AnyPort = req.AnyPort
 	b := newBinding(cfg)
 	p.bind.Store(b)
 	go b.prober.run(p.runCtx)

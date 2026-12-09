@@ -185,12 +185,15 @@ func tokenLabels(req *sandbox.Request) map[string]string {
 // the agent the shim dropped in its workspace.
 func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 	return &workload.ClaimRequest{
-		ClaimID:        req.ID,
-		Command:        cmp.Or(req.Command, p.Command, agentPath),
-		Environment:    req.Environment,
-		Artifacts:      req.Artifacts,
-		Port:           p.Port,
-		Ports:          req.Ports,
+		ClaimID:     req.ID,
+		Command:     cmp.Or(req.Command, p.Command, agentPath),
+		Environment: req.Environment,
+		Artifacts:   req.Artifacts,
+		Port:        p.Port,
+		Ports:       req.Ports,
+		// A sandbox serves whatever its user starts: every port of the workload
+		// is reachable, not only the declared ones.
+		AnyPort:        true,
 		TimeoutSeconds: req.TimeoutSeconds,
 	}
 }
@@ -206,6 +209,7 @@ func (o *Orchestrator) awaitServing(ctx context.Context, p *pool.Spec, req *sand
 		URLs:   o.addr.URLs(req.Token, p.Port, req.Ports),
 
 		PreviewURLs: o.preview.PortURLs(req.PreviewToken, req.Ports),
+		PreviewURL:  o.preview.PortURLTemplate(req.PreviewToken),
 
 		Image:  p.Image,
 		CPU:    p.CPU,
@@ -281,6 +285,7 @@ func (o *Orchestrator) statusFromPod(pod *corev1.Pod) sandbox.Status {
 		status.URLs = o.addr.URLs(token, spec.Port, spec.Ports)
 	}
 	status.PreviewURLs = o.preview.PortURLs(pod.Labels[LabelPreviewToken], spec.Ports)
+	status.PreviewURL = o.preview.PortURLTemplate(pod.Labels[LabelPreviewToken])
 	// Recorded at create, so this describes the pod that is running rather than
 	// whatever its pool says today — the pool may have been re-imaged or removed
 	// since. Absent for a sandbox created before the shape was recorded.

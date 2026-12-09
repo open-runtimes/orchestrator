@@ -51,7 +51,8 @@ type SandboxConfig struct {
 	// p-{previewToken}-{port}.{Domain}, resolved against the preview token, and
 	// a host must name a port. The primary port is the agent, so a preview host
 	// can never reach it: an unported host is refused here, and a port that is
-	// the primary (or undeclared) is refused by the sidecar.
+	// the primary (or the sidecar's own) is refused by the sidecar. Any other
+	// port the sandbox listens on is served.
 	Preview bool
 }
 

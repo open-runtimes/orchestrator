@@ -187,3 +187,25 @@ func TestAddressing_PortURLsOmitThePrimary(t *testing.T) {
 		t.Errorf("no ports: want nil, got %v", got)
 	}
 }
+
+func TestAddressing_PortURLTemplate(t *testing.T) {
+	t.Parallel()
+	preview := Addressing{Domain: "fra.appwrite.space", Scheme: "https", Prefix: PreviewPrefix}
+
+	tmpl := preview.PortURLTemplate("abc123")
+	if tmpl != "https://p-abc123-{port}.fra.appwrite.space" {
+		t.Fatalf("template: got %q", tmpl)
+	}
+	// Filling the placeholder yields exactly the host Resolve reads back.
+	host := strings.TrimPrefix(strings.ReplaceAll(tmpl, PortPlaceholder, "5173"), "https://")
+	token, port, ok := preview.Resolve(host)
+	if !ok || token != "abc123" || port != "5173" {
+		t.Errorf("filled template resolves to (%q, %q, %v)", token, port, ok)
+	}
+	if got := preview.PortURLTemplate(""); got != "" {
+		t.Errorf("no token, no template: got %q", got)
+	}
+	if got := (Addressing{Prefix: PreviewPrefix}).PortURLTemplate("abc123"); got != "" {
+		t.Errorf("no domain, no template: got %q", got)
+	}
+}

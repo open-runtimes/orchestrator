@@ -397,6 +397,9 @@ func TestAgentContract_TheCopyDestinationIsWhatTheSandboxRuns(t *testing.T) {
 
 	// Nobody names a command: the pool image serves nothing, the agent does.
 	req := claimRequest(&pool.Spec{Port: 3000}, &sandbox.Request{ID: "sbx"})
+	if !req.AnyPort {
+		t.Error("a sandbox claim must open every port: users start servers on ports nobody declared")
+	}
 	if req.Command != agent.Dest {
 		t.Errorf("the sandbox runs %q but the agent is copied to %q", req.Command, agent.Dest)
 	}

@@ -25,6 +25,7 @@ const DefaultTimeoutSeconds = 300
 const (
 	EnvTarget                    = "PROXY_TARGET"      // host:port of the user container
 	EnvExtraPorts                = "PROXY_EXTRA_PORTS" // comma-separated secondary ports, reachable via HeaderPort
+	EnvAnyPort                   = "PROXY_ANY_PORT"    // "true": every port on the target host is reachable via HeaderPort
 	EnvProxyPort                 = "PROXY_PORT"
 	EnvAdminPort                 = "PROXY_ADMIN_PORT"
 	EnvTimeoutSeconds            = "PROXY_TIMEOUT_SECONDS" // per-request total → 504
