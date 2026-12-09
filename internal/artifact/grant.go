@@ -74,9 +74,10 @@ func GrantsFor(artifacts []Artifact, profiles config.S3Profiles) Grants {
 
 // PersistGrants returns a GET and a PUT grant for one object: a persistent
 // sandbox restores its capture from it and saves the next one over it. Nil
-// when the URL is not s3:// or names no configured profile.
+// when the URL is not a valid persist object (ValidatePersistURL) or names no
+// configured profile.
 func PersistGrants(rawURL string, profiles config.S3Profiles) Grants {
-	if !isS3URL(rawURL) {
+	if ValidatePersistURL(rawURL) != nil {
 		return nil
 	}
 	var g Grants

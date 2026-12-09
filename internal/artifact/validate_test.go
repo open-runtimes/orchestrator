@@ -543,3 +543,26 @@ func TestValidateURL(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatePersistURL(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		url     string
+		wantErr bool
+	}{
+		{"s3://bucket/sandboxes/1.tar.gz", false},
+		{"s3://profile@bucket/sandboxes/1.tar.gz", false},
+		{"https://bucket/sandboxes/1.tar.gz", true},
+		{"s3://bucket", true},
+		{"s3://bucket/", true},
+		{"s3:///key", true},
+		{"s3://bucket/sandboxes/", true},
+		{"s3://profile:secret@bucket/key", true},
+		{"s3://Bad-Profile@bucket/key", true},
+	}
+	for _, tt := range tests {
+		if err := ValidatePersistURL(tt.url); (err != nil) != tt.wantErr {
+			t.Errorf("ValidatePersistURL(%q) error = %v, wantErr %v", tt.url, err, tt.wantErr)
+		}
+	}
+}

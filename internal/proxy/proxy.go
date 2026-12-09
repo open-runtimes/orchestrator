@@ -62,6 +62,7 @@ type Proxy struct {
 	persist atomic.Pointer[persistTarget]
 
 	deregisterDelay time.Duration // drainDeregisterDelay; shortened in tests
+	quiesceWait     time.Duration // quiesceWait; shortened in tests
 	// mounter performs the claim's image mounts: the node mount agent's client
 	// when the pod has an agent workspace, otherwise nil for the in-pod one; unit
 	// tests inject a fake, since mounting needs a privileged pod.
@@ -199,6 +200,7 @@ func New(cfg Config) *Proxy {
 	p := &Proxy{
 		cfg:             cfg,
 		deregisterDelay: drainDeregisterDelay,
+		quiesceWait:     quiesceWait,
 	}
 	if cfg.Concurrency > 0 {
 		p.sem = make(chan struct{}, cfg.Concurrency)

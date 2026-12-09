@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"net/url"
 	"orchestrator/internal/apperrors"
+	"orchestrator/internal/artifact"
 	"orchestrator/internal/cloudevent"
 	"orchestrator/internal/workload"
-	"strings"
 	"time"
 )
 
@@ -107,8 +107,10 @@ func eventID() string {
 
 // validatePersistence checks the persistence and callback fields of a request.
 func validatePersistence(req *Request) error {
-	if req.Persist != "" && !strings.HasPrefix(strings.ToLower(req.Persist), "s3://") {
-		return apperrors.Validation("persist", "persist must be an s3:// URL")
+	if req.Persist != "" {
+		if err := artifact.ValidatePersistURL(req.Persist); err != nil {
+			return apperrors.Validation("persist", err.Error())
+		}
 	}
 	switch req.IdleAction {
 	case "", IdleDelete:

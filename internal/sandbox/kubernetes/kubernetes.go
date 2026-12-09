@@ -24,6 +24,7 @@ import (
 	"orchestrator/internal/sandbox"
 	"orchestrator/internal/warm"
 	"orchestrator/internal/workload"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -77,6 +78,10 @@ type Orchestrator struct {
 	notifier *sandbox.Notifier
 	// profiles reads the S3 profiles a persist destination must name.
 	profiles func() config.S3Profiles
+	// saving holds the ids of sandboxes whose idle stop is saving off the
+	// reaper's path, so a slow upload neither stalls the other claims nor
+	// starts twice.
+	saving sync.Map
 }
 
 // NewOrchestrator creates a Kubernetes sandbox orchestrator.
@@ -360,25 +365,34 @@ func (o *Orchestrator) Stop(ctx context.Context, id string) (*workload.Saved, er
 	if err != nil {
 		return nil, err
 	}
-	return o.stop(ctx, pods, sandbox.ReasonDeleted)
+	return o.saveAndRemove(ctx, pods, sandbox.ReasonDeleted)
 }
 
 // idle is the idle timeout's teardown: a stop for a sandbox that asked for
-// one, a delete otherwise. A stop whose save fails keeps the pod, and the next
-// tick of the idle rule tries again.
+// one, a delete otherwise. The reaper visits claims one at a time, so a stop
+// saves in the background and returns at once; a stop whose save fails keeps
+// the pod, and the next tick of the idle rule tries again.
 func (o *Orchestrator) idle(ctx context.Context, id string) error {
 	pods, err := o.claimed(ctx, id)
 	if err != nil {
 		return err
 	}
 	if spec := o.spec(&pods[0]); spec.IdleAction == sandbox.IdleStop && spec.Persist != "" {
-		_, err := o.stop(ctx, pods, sandbox.ReasonIdle)
-		return err
+		if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+			return nil
+		}
+		go func() {
+			defer o.saving.Delete(id)
+			if _, err := o.saveAndRemove(ctx, pods, sandbox.ReasonIdle); err != nil {
+				slog.Warn("Idle stop failed; the sandbox is kept and retried", "sandboxId", id, "error", err)
+			}
+		}()
+		return nil
 	}
 	return o.end(ctx, id, sandbox.ReasonIdle)
 }
 
-func (o *Orchestrator) stop(ctx context.Context, pods []corev1.Pod, reason string) (*workload.Saved, error) {
+func (o *Orchestrator) saveAndRemove(ctx context.Context, pods []corev1.Pod, reason string) (*workload.Saved, error) {
 	pod := &pods[0]
 	if o.spec(pod).Persist == "" {
 		return nil, apperrors.Conflict("sandbox " + pod.Labels[LabelSandboxID] + " is not persistent: create it with persist to stop it")

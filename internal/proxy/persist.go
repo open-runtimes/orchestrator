@@ -10,6 +10,7 @@ import (
 	"orchestrator/internal/workload"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // persistTarget is the claim's persist object and what pre-signs it. Set by
@@ -81,13 +82,44 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this sandbox is not persistent", http.StatusNotFound)
 		return
 	}
+	// Quiesce first: the capture must be the last state anyone wrote, so the
+	// data plane stops admitting requests and the ones in flight finish
+	// before it runs. A save that fails reopens it, since the pod is kept.
+	p.draining.Store(true)
+	p.awaitIdle(r.Context(), p.quiesceWait)
 	// The caller's deadline bounds the save; a disconnect cancels it.
 	saved, status, err := saveWorkload(r.Context(), target.agent)
 	if err != nil {
+		if !p.closing.Load() {
+			p.draining.Store(false)
+		}
 		http.Error(w, err.Error(), status)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+// quiesceWait bounds how long a save waits for in-flight requests to finish.
+// A request still running after it (a long exec, a held-open stream) is not
+// waited for: the save captures the filesystem as it then stands.
+const quiesceWait = 10 * time.Second
+
+// awaitIdle waits until no request is being proxied, at most wait or until
+// ctx ends.
+func (p *Proxy) awaitIdle(ctx context.Context, wait time.Duration) {
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for p.inFlight.Load() > 0 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // saveWorkload POSTs the agent's persist route and decodes its result. The

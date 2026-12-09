@@ -40,6 +40,8 @@ func TestValidatePersistence(t *testing.T) {
 		field string
 	}{
 		"http persist":          {Request{Persist: "https://bucket/key.tar"}, "persist"},
+		"credentialed persist":  {Request{Persist: "s3://p:secret@bucket/key.tar"}, "persist"},
+		"persist without key":   {Request{Persist: "s3://bucket/"}, "persist"},
 		"stop without persist":  {Request{IdleAction: IdleStop}, "idleAction"},
 		"unknown idle action":   {Request{IdleAction: "pause"}, "idleAction"},
 		"short preview":         {Request{PreviewToken: "abc"}, "previewToken"},

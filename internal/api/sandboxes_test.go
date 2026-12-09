@@ -20,10 +20,10 @@ type stoppingOrchestrator struct {
 
 func (*stoppingOrchestrator) Start(context.Context) error { return nil }
 func (*stoppingOrchestrator) Create(context.Context, *sandbox.Request) (*sandbox.Status, error) {
-	return nil, nil
+	return &sandbox.Status{}, nil
 }
 func (*stoppingOrchestrator) Status(context.Context, string) (*sandbox.Status, error) {
-	return nil, nil
+	return &sandbox.Status{}, nil
 }
 func (*stoppingOrchestrator) List(context.Context) ([]sandbox.Status, error) { return nil, nil }
 func (o *stoppingOrchestrator) Delete(context.Context, string) error {

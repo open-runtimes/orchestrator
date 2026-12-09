@@ -30,6 +30,7 @@ type endEvent struct {
 // persistOrchestrator is a test orchestrator with an S3 profile to grant a
 // persist destination from and a callback receiver.
 func persistOrchestrator(t *testing.T) (*Orchestrator, *fakeSidecar, *sandbox.Callback, <-chan endEvent) {
+	t.Helper()
 	o, _, sidecar, cb, events := persistCluster(t)
 	return o, sidecar, cb, events
 }
@@ -231,12 +232,36 @@ func TestIdle_StopActionSavesFirst(t *testing.T) {
 
 	idleTeardown(t, o, sidecar)
 
-	if sidecar.saves["10.0.0.1"] != 1 {
-		t.Fatalf("idle stop: got %d saves, want 1", sidecar.saves["10.0.0.1"])
-	}
+	// The save runs off the reaper's path; its end callback follows it.
 	event := nextEvent(t, events)
 	if event.Type != sandbox.EventStopped || event.Data.Reason != sandbox.ReasonIdle {
 		t.Fatalf("end callback: got %+v", event)
+	}
+	sidecar.mu.Lock()
+	defer sidecar.mu.Unlock()
+	if sidecar.saves["10.0.0.1"] != 1 {
+		t.Fatalf("idle stop: got %d saves, want 1", sidecar.saves["10.0.0.1"])
+	}
+}
+
+func TestIdle_StopAlreadySavingIsNotStartedTwice(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, _ := persistOrchestrator(t)
+	req := persistentRequest(cb)
+	req.IdleTimeoutSeconds = 60
+	req.IdleAction = sandbox.IdleStop
+	created, err := o.Create(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	o.saving.Store(created.ID, struct{}{})
+
+	idleTeardown(t, o, sidecar)
+
+	sidecar.mu.Lock()
+	defer sidecar.mu.Unlock()
+	if len(sidecar.saves) != 0 {
+		t.Fatalf("a second idle stop saved while one was running: %v", sidecar.saves)
 	}
 }
 

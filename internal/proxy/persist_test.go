@@ -150,6 +150,13 @@ func TestPersistSave(t *testing.T) {
 	if saved.ETag != "abc" || saved.Size != 7 || calls != 1 {
 		t.Fatalf("save: got %+v after %d calls, want etag abc size 7 after 1", saved, calls)
 	}
+	// The capture is final: the data plane stays closed after it.
+	if !p.draining.Load() {
+		t.Fatal("data plane still admits requests after the final save")
+	}
+	if status := getStatus(t, localURL(t, p.DataAddr(), "/")); status != http.StatusServiceUnavailable {
+		t.Fatalf("data request after save: got %d, want 503", status)
+	}
 }
 
 func TestPersistSaveRelaysAgentFailure(t *testing.T) {
@@ -163,4 +170,22 @@ func TestPersistSaveRelaysAgentFailure(t *testing.T) {
 	if status != http.StatusBadGateway || !bytes.Contains(body, []byte("disk full")) {
 		t.Fatalf("failed save: got %d %q, want 502 naming the agent's error", status, body)
 	}
+	// The pod is kept after a failed save, so it serves again.
+	if p.draining.Load() {
+		t.Fatal("data plane left closed after a failed save")
+	}
+}
+
+func getStatus(t *testing.T, url string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }
