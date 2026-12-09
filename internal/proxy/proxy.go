@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -119,6 +120,7 @@ func newBinding(cfg Config) *binding {
 		anyHost:  anyHost,
 		reserved: reserved,
 		reverse: &httputil.ReverseProxy{
+			Transport: loopbackTransport(),
 			Rewrite: func(r *httputil.ProxyRequest) {
 				// handleData resolved (and validated) which port this request is
 				// for; the hint itself is ours, not the workload's, so it is
@@ -136,6 +138,32 @@ func newBinding(cfg Config) *binding {
 		prober:  newProber(cfg),
 		timeout: cfg.Timeout,
 	}
+}
+
+// loopbackTransport is the default transport, except that a refused dial to
+// 127.0.0.1 is retried on [::1]. The sidecar shares the workload's network
+// namespace, so loopback is the workload itself, and a dev server that binds
+// "localhost" often listens on ::1 alone (Node and Bun resolve localhost to
+// the IPv6 address first): without the retry it is unreachable unless started
+// with --host 0.0.0.0.
+func loopbackTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err == nil || !errors.Is(err, syscall.ECONNREFUSED) {
+			return conn, err
+		}
+		host, port, splitErr := net.SplitHostPort(addr)
+		if splitErr != nil || host != "127.0.0.1" {
+			return nil, err
+		}
+		if conn, v6err := dialer.DialContext(ctx, network, net.JoinHostPort("::1", port)); v6err == nil {
+			return conn, nil
+		}
+		return nil, err
+	}
+	return transport
 }
 
 // targetKey carries the resolved upstream address from handleData (which
