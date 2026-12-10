@@ -30,19 +30,15 @@ func (o *stoppingOrchestrator) Delete(context.Context, string) error {
 	o.deleted++
 	return nil
 }
-func (o *stoppingOrchestrator) Stop(_ context.Context, id string) (*workload.Saved, error) {
+func (o *stoppingOrchestrator) Stop(_ context.Context, id string, wait bool) (*workload.Saved, error) {
 	if o.notPersistent {
 		return nil, apperrors.Conflict("sandbox " + id + " is not persistent")
 	}
 	o.stopped++
-	return &workload.Saved{ETag: "etag", Size: 42}, nil
-}
-func (o *stoppingOrchestrator) StopAsync(_ context.Context, id string) error {
-	if o.notPersistent {
-		return apperrors.Conflict("sandbox " + id + " is not persistent")
+	if !wait {
+		return nil, nil //nolint:nilnil // accepted, as the backend answers a stop that does not wait
 	}
-	o.stopped++
-	return nil
+	return &workload.Saved{ETag: "etag", Size: 42}, nil
 }
 func (*stoppingOrchestrator) Ready(context.Context) error { return nil }
 func (*stoppingOrchestrator) Close() error                { return nil }

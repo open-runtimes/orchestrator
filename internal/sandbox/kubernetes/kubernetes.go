@@ -359,34 +359,36 @@ func (o *Orchestrator) Delete(ctx context.Context, id string) error {
 	return o.end(ctx, id, sandbox.ReasonDeleted)
 }
 
-// Stop saves a persistent sandbox's filesystem, then deletes it.
-func (o *Orchestrator) Stop(ctx context.Context, id string) (*workload.Saved, error) {
-	pods, err := o.claimed(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	return o.saveAndRemove(ctx, pods, sandbox.ReasonDeleted)
-}
-
 // stopTimeout bounds a stop that runs off its request, as the agent bounds
 // its own background captures.
 const stopTimeout = 15 * time.Minute
 
-// StopAsync accepts a stop and runs it off the request: what can be refused
-// (a sandbox that is gone, or has nowhere to save) is refused here, and the
-// save and teardown follow in the background, as an idle stop's do. Its end
-// is the sandbox.stopped callback. A save that fails keeps the pod, and a stop
-// already saving this sandbox is not started twice.
-func (o *Orchestrator) StopAsync(ctx context.Context, id string) error {
+// Stop saves a persistent sandbox's filesystem, then deletes it. Without wait
+// it accepts the stop and runs it off the request: what can be refused (a
+// sandbox that is gone, or has nowhere to save) is refused here, and the save
+// and teardown follow in the background, as an idle stop's do, ending in the
+// sandbox.stopped callback. A save that fails keeps the pod.
+//
+// One stop saves a sandbox at a time, whichever started it: a waiting stop
+// that finds another saving is refused, and one that does not wait is
+// accepted and does nothing more.
+func (o *Orchestrator) Stop(ctx context.Context, id string, wait bool) (*workload.Saved, error) {
 	pods, err := o.claimed(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if o.spec(&pods[0]).Persist == "" {
-		return apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to stop it")
+		return nil, apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to stop it")
 	}
 	if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
-		return nil
+		if wait {
+			return nil, apperrors.Conflict("sandbox " + id + " is already stopping")
+		}
+		return nil, nil //nolint:nilnil // accepted: the stop already saving answers for this one
+	}
+	if wait {
+		defer o.saving.Delete(id)
+		return o.saveAndRemove(ctx, pods, sandbox.ReasonDeleted)
 	}
 	// The request ends with the 202; the save must not.
 	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
@@ -397,7 +399,7 @@ func (o *Orchestrator) StopAsync(ctx context.Context, id string) error {
 			slog.Warn("Stop failed; the sandbox is kept", "sandboxId", id, "error", err)
 		}
 	}()
-	return nil
+	return nil, nil //nolint:nilnil // accepted: nothing is saved yet, the callback reports it
 }
 
 // idle is the idle timeout's teardown: a stop for a sandbox that asked for

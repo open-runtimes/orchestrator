@@ -31,14 +31,10 @@ type Orchestrator interface {
 
 	// Stop asks a persistent sandbox's agent for a final capture, waits for
 	// its upload, then deletes it as Delete does. A failed save leaves the
-	// sandbox running.
-	Stop(ctx context.Context, id string) (*workload.Saved, error)
-
-	// StopAsync starts a stop and returns once it is accepted: the sandbox
-	// exists and can be saved. The save and teardown run off the request, and
-	// their end is reported by the sandbox's end callback. A failed save
-	// leaves the sandbox running, as Stop does.
-	StopAsync(ctx context.Context, id string) error
+	// sandbox running. Without wait it returns nil once the stop is accepted
+	// (the sandbox exists and can be saved), and the save and teardown run
+	// off the request, reported by the sandbox's end callback.
+	Stop(ctx context.Context, id string, wait bool) (*workload.Saved, error)
 
 	// Ready checks that the backend is reachable.
 	Ready(ctx context.Context) error

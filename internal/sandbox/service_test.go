@@ -29,12 +29,11 @@ func (f *fakeOrchestrator) Status(_ context.Context, id string) (*Status, error)
 }
 func (f *fakeOrchestrator) List(context.Context) ([]Status, error) { return nil, nil }
 func (f *fakeOrchestrator) Delete(context.Context, string) error   { return nil }
-func (f *fakeOrchestrator) Stop(context.Context, string) (*workload.Saved, error) {
+func (f *fakeOrchestrator) Stop(context.Context, string, bool) (*workload.Saved, error) {
 	return &workload.Saved{ETag: "etag", Size: 1}, nil
 }
-func (f *fakeOrchestrator) StopAsync(context.Context, string) error { return nil }
-func (f *fakeOrchestrator) Ready(context.Context) error             { return nil }
-func (f *fakeOrchestrator) Close() error                            { return nil }
+func (f *fakeOrchestrator) Ready(context.Context) error { return nil }
+func (f *fakeOrchestrator) Close() error                { return nil }
 
 func testService(pools ...pool.Pool) (*Service, *fakeOrchestrator) {
 	if len(pools) == 0 {

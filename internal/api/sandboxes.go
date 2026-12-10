@@ -86,17 +86,14 @@ func (h *sandboxesHandler) remove(w http.ResponseWriter, r *http.Request) {
 // With ?wait=false it answers 202 as soon as the stop is accepted, and the
 // save runs behind it: its end comes as the sandbox.stopped callback.
 func (h *sandboxesHandler) stop(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("wait") == "false" {
-		if err := h.svc.StopAsync(r.Context(), r.PathValue("id")); err != nil {
-			handleServiceError(w, r, err)
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"state": sandbox.StateStopping})
-		return
-	}
-	saved, err := h.svc.Stop(r.Context(), r.PathValue("id"))
+	wait := r.URL.Query().Get("wait") != "false"
+	saved, err := h.svc.Stop(r.Context(), r.PathValue("id"), wait)
 	if err != nil {
 		handleServiceError(w, r, err)
+		return
+	}
+	if !wait {
+		writeJSON(w, http.StatusAccepted, map[string]string{"state": sandbox.StateStopping})
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
