@@ -157,6 +157,16 @@ func (s *Service) Stop(ctx context.Context, id string) (*workload.Saved, error) 
 	return saved, nil
 }
 
+// StopAsync starts a stop and returns once the backend has accepted it. The
+// caller learns of its end from the sandbox.stopped callback.
+func (s *Service) StopAsync(ctx context.Context, id string) error {
+	if err := s.orchestrator.StopAsync(ctx, id); err != nil {
+		return err
+	}
+	slog.Info("Sandbox stop accepted", "sandboxId", id)
+	return nil
+}
+
 // validateSource validates the complete pod shape every caller submits. Pools
 // are matched later and never change what the caller asked to run.
 func (s *Service) validateSource(req *Request) error {

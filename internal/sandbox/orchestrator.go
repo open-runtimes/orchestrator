@@ -34,6 +34,12 @@ type Orchestrator interface {
 	// sandbox running.
 	Stop(ctx context.Context, id string) (*workload.Saved, error)
 
+	// StopAsync starts a stop and returns once it is accepted: the sandbox
+	// exists and can be saved. The save and teardown run off the request, and
+	// their end is reported by the sandbox's end callback. A failed save
+	// leaves the sandbox running, as Stop does.
+	StopAsync(ctx context.Context, id string) error
+
 	// Ready checks that the backend is reachable.
 	Ready(ctx context.Context) error
 

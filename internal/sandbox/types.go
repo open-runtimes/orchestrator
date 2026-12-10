@@ -152,6 +152,7 @@ const (
 	StateReady    = "ready"    // the contract is served at its URL
 	StateFailed   = "failed"   // artifacts failed, or the image never became ready
 	StateDeleting = "deleting" // teardown in progress
+	StateStopping = "stopping" // an accepted stop is saving (POST /stop?wait=false)
 )
 
 // MetricKind labels this consumer's warm-pool telemetry, distinguishing

@@ -185,6 +185,69 @@ func TestStop_NotPersistentConflicts(t *testing.T) {
 	}
 }
 
+func TestStopAsync_AcceptsThenSavesAndReportsStopped(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, events := persistOrchestrator(t)
+	if _, err := o.Create(t.Context(), persistentRequest(cb)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if err := o.StopAsync(t.Context(), "agent"); err != nil {
+		t.Fatalf("StopAsync: %v", err)
+	}
+
+	// The save runs off the request; its end callback follows it.
+	event := nextEvent(t, events)
+	if event.Type != sandbox.EventStopped || event.Data.Reason != sandbox.ReasonDeleted || event.Data.Saved == nil {
+		t.Fatalf("end callback: got %+v", event)
+	}
+	sidecar.mu.Lock()
+	saves := sidecar.saves["10.0.0.1"]
+	sidecar.mu.Unlock()
+	if saves != 1 {
+		t.Fatalf("async stop: got %d saves, want 1", saves)
+	}
+	if _, err := o.Status(t.Context(), "agent"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("want the stopped sandbox gone, got %v", err)
+	}
+}
+
+func TestStopAsync_RefusesWhatStopRefuses(t *testing.T) {
+	t.Parallel()
+	o, sidecar, _, _ := persistOrchestrator(t)
+	if err := o.StopAsync(t.Context(), "missing"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("want not found for a sandbox that does not exist, got %v", err)
+	}
+	if _, err := o.Create(t.Context(), request("agent")); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := o.StopAsync(t.Context(), "agent"); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("want a conflict stopping a sandbox with nowhere to save, got %v", err)
+	}
+	if len(sidecar.saves) != 0 {
+		t.Fatal("a save was attempted without a persist destination")
+	}
+}
+
+func TestStopAsync_AlreadySavingIsNotStartedTwice(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, _ := persistOrchestrator(t)
+	created, err := o.Create(t.Context(), persistentRequest(cb))
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	o.saving.Store(created.ID, struct{}{})
+
+	if err := o.StopAsync(t.Context(), "agent"); err != nil {
+		t.Fatalf("StopAsync: %v", err)
+	}
+	sidecar.mu.Lock()
+	defer sidecar.mu.Unlock()
+	if len(sidecar.saves) != 0 {
+		t.Fatalf("a second stop saved while one was running: %v", sidecar.saves)
+	}
+}
+
 func TestDelete_ReportsDeleted(t *testing.T) {
 	t.Parallel()
 	o, sidecar, cb, events := persistOrchestrator(t)

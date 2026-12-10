@@ -78,9 +78,9 @@ type Orchestrator struct {
 	notifier *sandbox.Notifier
 	// profiles reads the S3 profiles a persist destination must name.
 	profiles func() config.S3Profiles
-	// saving holds the ids of sandboxes whose idle stop is saving off the
-	// reaper's path, so a slow upload neither stalls the other claims nor
-	// starts twice.
+	// saving holds the ids of sandboxes whose idle or async stop is saving
+	// off the reaper's (or the request's) path, so a slow upload neither
+	// stalls anything nor starts twice.
 	saving sync.Map
 }
 
@@ -366,6 +366,38 @@ func (o *Orchestrator) Stop(ctx context.Context, id string) (*workload.Saved, er
 		return nil, err
 	}
 	return o.saveAndRemove(ctx, pods, sandbox.ReasonDeleted)
+}
+
+// stopTimeout bounds a stop that runs off its request, as the agent bounds
+// its own background captures.
+const stopTimeout = 15 * time.Minute
+
+// StopAsync accepts a stop and runs it off the request: what can be refused
+// (a sandbox that is gone, or has nowhere to save) is refused here, and the
+// save and teardown follow in the background, as an idle stop's do. Its end
+// is the sandbox.stopped callback. A save that fails keeps the pod, and a stop
+// already saving this sandbox is not started twice.
+func (o *Orchestrator) StopAsync(ctx context.Context, id string) error {
+	pods, err := o.claimed(ctx, id)
+	if err != nil {
+		return err
+	}
+	if o.spec(&pods[0]).Persist == "" {
+		return apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to stop it")
+	}
+	if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+		return nil
+	}
+	// The request ends with the 202; the save must not.
+	bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	go func() {
+		defer cancel()
+		defer o.saving.Delete(id)
+		if _, err := o.saveAndRemove(bg, pods, sandbox.ReasonDeleted); err != nil {
+			slog.Warn("Stop failed; the sandbox is kept", "sandboxId", id, "error", err)
+		}
+	}()
+	return nil
 }
 
 // idle is the idle timeout's teardown: a stop for a sandbox that asked for

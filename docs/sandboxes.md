@@ -28,7 +28,7 @@ One thing to know before anything else: **exec and files are not part of this AP
 | `GET` | `/v1/sandbox` | List live sandboxes → `200` |
 | `GET` | `/v1/sandbox/{id}` | One sandbox's status → `200` |
 | `DELETE` | `/v1/sandbox/{id}` | Tear it down → `204` |
-| `POST` | `/v1/sandbox/{id}/stop` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200` |
+| `POST` | `/v1/sandbox/{id}/stop` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200`; with `?wait=false`, `202` once accepted |
 
 All of them require `Authorization: Bearer <API key>` when one is configured, and take `Content-Type: application/json` on writes. Unknown fields in a body are rejected rather than ignored, so a typo fails loudly instead of silently creating a sandbox with defaults.
 
@@ -363,6 +363,8 @@ curl -sX POST http://localhost:8080/v1/sandbox/agent-42/stop
 # Resume: create it again with the same persist object (and the same
 # previewToken, to keep its preview links).
 ```
+
+A stop waits for the save, which grows with what the sandbox changed: tens of seconds for a few hundred MB. A caller that would rather not hold the request open asks with `?wait=false`: the stop is checked as it would be (`404` gone, `409` not persistent) and answered `202 {"state":"stopping"}` at once, and the save and teardown follow in the background. The `sandbox.stopped` [end callback](#end-callbacks) reports the save. A save that fails leaves the sandbox running and posts no callback; a second stop while one is saving is accepted and does nothing. The save runs in the service replica that accepted it, so a replica restart abandons it; the sandbox keeps running until it is stopped again or its idle timeout ends it.
 
 Before the final capture the sandbox stops taking requests (new ones get 503) and waits up to 10 seconds for the ones in flight. The capture is the filesystem as it stands at that point. A process still writing after it, such as a long exec or a background job, is not paused, and anything it writes later is lost when the pod is deleted.
 

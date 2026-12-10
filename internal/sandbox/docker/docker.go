@@ -643,6 +643,11 @@ func (o *Orchestrator) Stop(context.Context, string) (*workload.Saved, error) {
 	return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
 }
 
+// StopAsync is refused for the same reason as Stop.
+func (o *Orchestrator) StopAsync(context.Context, string) error {
+	return apperrors.Validation("persist", "persistence requires the Kubernetes backend")
+}
+
 // ended posts a sandbox's end callback from its volume's labels.
 func (o *Orchestrator) ended(vol *volume.Volume, reason string) {
 	spec, err := parseSpec(vol.Labels[labelSpec])
