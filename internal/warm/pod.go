@@ -133,8 +133,9 @@ func gvisorWorkspaceHints() map[string]string {
 // poolSpecHash identifies what a warm pod was built from, so a pool whose spec
 // changes is replaced. Turning the node mount agent on or off changes a
 // mounting pool's pods too, and so does a change to the operator's pod security
-// context or to the endpoint its proxy redeems S3 grants at reaches warm pods
-// only by replacing them, and so does a gVisor pod's shared workspace.
+// context, to the endpoint its proxy redeems S3 grants at, or to the agent
+// image reaches warm pods only by replacing them, and so does a gVisor pod's
+// shared workspace.
 func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	encoded, _ := json.Marshal(spec)
 	if spec.Mounts && cfg.MountAgentPort > 0 {
@@ -167,6 +168,11 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
+	}
+	// The agent is copied in when the pod is built: a pod built before the
+	// agent image changed would serve the old agent to every claim.
+	if cfg.Agent.Image != "" {
+		encoded = append(encoded, " agent-image "+cfg.Agent.Image...)
 	}
 	if security, _ := json.Marshal(cfg.PodSecurityContext); string(security) != "{}" {
 		encoded = append(encoded, security...)
