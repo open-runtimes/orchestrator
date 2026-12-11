@@ -162,9 +162,13 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if spec.RuntimeClass == deployment.RuntimeClassGvisor {
 		encoded = append(encoded, " install-limits"...)
 	}
-	// A pod built before CPU was capped would keep bursting.
+	// A pod built before CPU was capped would keep bursting, and one built
+	// under another burst would keep its old cap.
 	if cfg.CPULimit {
 		encoded = append(encoded, " cpu-limit"...)
+		if burst := cpuBurst(cfg); burst != 1 {
+			encoded = append(encoded, " cpu-burst "+strconv.FormatFloat(burst, 'g', -1, 64)...)
+		}
 	}
 	if cfg.PresignEndpoint != "" {
 		encoded = append(encoded, " "+cfg.PresignEndpoint...)
@@ -344,16 +348,22 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 }
 
 // workloadResources is the workload container's resources: the overcommitted
-// request, plus a cpu limit at the declared cores when the consumer caps CPU.
+// request, plus a cpu limit at the declared cores times the burst when the
+// consumer caps CPU.
 func workloadResources(p *pool.Spec, cfg Config) corev1.ResourceRequirements {
 	resources := cfg.Overcommit.WorkerResources(p.CPU, p.Memory)
 	if cfg.CPULimit && p.CPU > 0 {
 		if resources.Limits == nil {
 			resources.Limits = corev1.ResourceList{}
 		}
-		resources.Limits[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Ceil(p.CPU*1000)), resource.DecimalSI)
+		resources.Limits[corev1.ResourceCPU] = *resource.NewMilliQuantity(int64(math.Ceil(p.CPU*cpuBurst(cfg)*1000)), resource.DecimalSI)
 	}
 	return resources
+}
+
+// cpuBurst is the multiplier on the declared cores, never below 1.
+func cpuBurst(cfg Config) float64 {
+	return max(cfg.CPUBurst, 1)
 }
 
 // workloadSecurity is the consumer's security context for the workload

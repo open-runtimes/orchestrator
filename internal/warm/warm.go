@@ -92,9 +92,12 @@ type Config struct {
 	WorkerImagePullPolicy  string
 	RunAsUser              int64
 	Overcommit             kube.Overcommit
-	// CPULimit caps the workload at its declared cores. Off, it has a cpu
-	// request only and bursts into idle cores (kube.Overcommit).
-	CPULimit           bool
+	// CPULimit caps the workload at its declared cores times CPUBurst. Off,
+	// it has a cpu request only and bursts into idle cores (kube.Overcommit).
+	CPULimit bool
+	// CPUBurst multiplies the declared cores into the cap when CPULimit is
+	// on; below 1 (unset) the cap is the declared cores.
+	CPUBurst           float64
 	Tolerations        []corev1.Toleration
 	NodeSelector       map[string]string
 	PodSecurityContext corev1.PodSecurityContext // operator's pod security (kube.PodSecurity)
