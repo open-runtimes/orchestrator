@@ -559,6 +559,8 @@ func TestValidatePersistURL(t *testing.T) {
 		{"s3://bucket/sandboxes/", true},
 		{"s3://profile:secret@bucket/key", true},
 		{"s3://Bad-Profile@bucket/key", true},
+		{"s3://bucket/key?versionId=1", true},
+		{"s3://bucket/key#part", true},
 	}
 	for _, tt := range tests {
 		if err := ValidatePersistURL(tt.url); (err != nil) != tt.wantErr {

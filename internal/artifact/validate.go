@@ -43,7 +43,9 @@ func validateURL(rawURL string) error {
 
 // ValidatePersistURL admits the object a persistent sandbox saves to and
 // restores from: s3://[profile@]bucket/key, naming one object (a key, not a
-// prefix), with no credentials in the URL.
+// prefix), with no credentials, query or fragment in the URL. Its delta is
+// the URL with ".delta" appended, which names another key only when nothing
+// follows the key.
 func ValidatePersistURL(rawURL string) error {
 	if !isS3URL(rawURL) {
 		return errors.New("persist must be an s3:// URL")
@@ -53,6 +55,9 @@ func ValidatePersistURL(rawURL string) error {
 	}
 	if strings.HasSuffix(rawURL, "/") {
 		return errors.New("persist must name one object, not a prefix: s3://bucket/key")
+	}
+	if strings.ContainsAny(rawURL, "?#") {
+		return errors.New("persist must be s3://bucket/key, with no query or fragment")
 	}
 	return nil
 }
