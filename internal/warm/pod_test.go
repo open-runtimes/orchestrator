@@ -522,6 +522,19 @@ func TestBuildPod_NoS3Keys(t *testing.T) {
 	}
 }
 
+// A warm pod carries the agent it was built with, so a new agent image must
+// replace it, or claims keep getting the old agent until the pool turns over.
+func TestPoolSpecHash_AgentImage(t *testing.T) {
+	spec := mapperPool()
+	agent := func(image string) Config {
+		return Config{Agent: Agent{Image: image, Source: "/sandbox", Dest: "/workspace/.sandbox"}}
+	}
+
+	if poolSpecHash(spec, agent("ghcr.io/open-runtimes/sandbox:0.3.0")) == poolSpecHash(spec, agent("ghcr.io/open-runtimes/sandbox:0.3.1")) {
+		t.Error("the pool spec hash ignores the agent image, so warm pods keep the old agent")
+	}
+}
+
 // The operator's pod security context reaches every warm pod alongside the
 // default seccomp profile, and replaces the pool's warm pods when it changes;
 // with none set, the hash is what it was before pod security existed, so an
