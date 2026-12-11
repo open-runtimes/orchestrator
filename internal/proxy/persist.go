@@ -21,6 +21,10 @@ type persistTarget struct {
 	signer artifact.Signer
 	// agent is the workload's own address: host:port of the claim's primary.
 	agent string
+	// delta is whether the claim carries grants for the delta object: one
+	// from a control plane before deltas does not, and the delta route then
+	// answers 404, so the agent keeps every capture in the persist object.
+	delta bool
 }
 
 // armPersist records the claim's persist object. A claim without one leaves
@@ -33,6 +37,8 @@ func (p *Proxy) armPersist(req workload.ClaimRequest) {
 		url:    req.Persist,
 		signer: &artifact.GrantSigner{Endpoint: p.cfg.PresignEndpoint, Grants: req.S3Grants},
 		agent:  net.JoinHostPort(p.cfg.TargetHost, strconv.Itoa(req.Port)),
+		delta: req.S3Grants["GET "+workload.PersistDelta(req.Persist)] != "" &&
+			req.S3Grants["PUT "+workload.PersistDelta(req.Persist)] != "",
 	})
 }
 
@@ -41,6 +47,17 @@ func (p *Proxy) armPersist(req workload.ClaimRequest) {
 // reaches the sandbox's own capture and nothing else, but it is the
 // workload's to use, so a caller from outside the pod is refused.
 func (p *Proxy) handlePersistPresign(w http.ResponseWriter, r *http.Request) {
+	p.presignPersist(w, r, false)
+}
+
+// handlePersistDeltaPresign answers the same for the claim's delta object
+// (POST workload.PersistDeltaPresignPath).
+func (p *Proxy) handlePersistDeltaPresign(w http.ResponseWriter, r *http.Request) {
+	p.presignPersist(w, r, true)
+}
+
+// presignPersist pre-signs the persist object, or its delta, for the workload.
+func (p *Proxy) presignPersist(w http.ResponseWriter, r *http.Request, delta bool) {
 	if !fromLoopback(r) {
 		http.Error(w, "persist URLs are served to the pod only", http.StatusForbidden)
 		return
@@ -49,6 +66,14 @@ func (p *Proxy) handlePersistPresign(w http.ResponseWriter, r *http.Request) {
 	if target == nil {
 		http.Error(w, "this sandbox is not persistent", http.StatusNotFound)
 		return
+	}
+	object := target.url
+	if delta {
+		if !target.delta {
+			http.Error(w, "this sandbox has no delta object", http.StatusNotFound)
+			return
+		}
+		object = workload.PersistDelta(target.url)
 	}
 	var ask workload.PersistPresign
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&ask); err != nil {
@@ -60,7 +85,7 @@ func (p *Proxy) handlePersistPresign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method must be GET or PUT", http.StatusBadRequest)
 		return
 	}
-	signed, err := target.signer.Sign(r.Context(), method, target.url)
+	signed, err := target.signer.Sign(r.Context(), method, object)
 	if err != nil {
 		http.Error(w, "presign: "+err.Error(), http.StatusBadGateway)
 		return

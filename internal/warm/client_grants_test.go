@@ -37,8 +37,8 @@ func TestHTTPClient_ClaimCarriesGrants(t *testing.T) {
 	}
 }
 
-// A persistent claim carries a GET and a PUT grant for its one destination
-// object: restore and save, and nothing else in the bucket.
+// A persistent claim carries a GET and a PUT grant for its destination object
+// and its delta: restore and save, and nothing else in the bucket.
 func TestHTTPClient_ClaimCarriesPersistGrants(t *testing.T) {
 	poster := &capturePoster{}
 	c := &httpClient{poster: poster, s3: func() config.S3Profiles {
@@ -52,7 +52,8 @@ func TestHTTPClient_ClaimCarriesPersistGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := poster.got.S3Grants
-	if got["GET "+dest] == "" || got["PUT "+dest] == "" || got["GET s3://bucket/base.erofs"] == "" || len(got) != 3 {
+	if got["GET "+dest] == "" || got["PUT "+dest] == "" || got["GET "+dest+".delta"] == "" || got["PUT "+dest+".delta"] == "" ||
+		got["GET s3://bucket/base.erofs"] == "" || len(got) != 5 {
 		t.Errorf("sent grants = %v", got)
 	}
 }

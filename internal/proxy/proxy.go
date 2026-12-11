@@ -425,6 +425,7 @@ func (p *Proxy) adminMux() *http.ServeMux {
 		mux.HandleFunc("POST "+workload.ClaimPath, p.handleClaim)
 		mux.HandleFunc("GET "+workload.ClaimStatePath, p.handleClaimState)
 		mux.HandleFunc("POST "+workload.PersistPresignPath, p.handlePersistPresign)
+		mux.HandleFunc("POST "+workload.PersistDeltaPresignPath, p.handlePersistDeltaPresign)
 		mux.HandleFunc("POST "+workload.PersistSavePath, p.handlePersistSave)
 	}
 	return mux

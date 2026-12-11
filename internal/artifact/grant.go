@@ -72,24 +72,26 @@ func GrantsFor(artifacts []Artifact, profiles config.S3Profiles) Grants {
 	return g
 }
 
-// PersistGrants returns a GET and a PUT grant for one object: a persistent
-// sandbox restores its capture from it and saves the next one over it. Nil
-// when the URL is not a valid persist object (ValidatePersistURL) or names no
-// configured profile.
+// PersistGrants returns a GET and a PUT grant for a persist object and for
+// its delta (rawURL with ".delta" appended): a persistent sandbox restores its
+// capture from them and saves the next one over them. Nil when the URL is not
+// a valid persist object (ValidatePersistURL) or names no configured profile.
 func PersistGrants(rawURL string, profiles config.S3Profiles) Grants {
 	if ValidatePersistURL(rawURL) != nil {
 		return nil
 	}
 	var g Grants
-	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		mac, ok := grant(profiles, objectScope, method, rawURL)
-		if !ok {
-			return nil
+	for _, object := range []string{rawURL, rawURL + ".delta"} {
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			mac, ok := grant(profiles, objectScope, method, object)
+			if !ok {
+				return nil
+			}
+			if g == nil {
+				g = Grants{}
+			}
+			g[transfer(method, object)] = mac
 		}
-		if g == nil {
-			g = Grants{}
-		}
-		g[transfer(method, rawURL)] = mac
 	}
 	return g
 }
