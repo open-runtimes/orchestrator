@@ -36,8 +36,10 @@ func TestMemoryDispatcher_Dispatch(t *testing.T) {
 		t.Fatalf("Dispatch failed: %v", err)
 	}
 
+	// The server sees the request before the worker counts it delivered, so
+	// wait for both.
 	testutil.MustWaitFor(t, func() bool {
-		return received.Load() >= 1
+		return received.Load() >= 1 && d.Stats().Delivered >= 1
 	}, testutil.WithTimeout(5*time.Second))
 
 	if received.Load() != 1 {
