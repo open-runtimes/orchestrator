@@ -639,7 +639,7 @@ func (o *Orchestrator) Delete(ctx context.Context, id string) error {
 }
 
 // Stop is refused: no sandbox on this backend is persistent.
-func (o *Orchestrator) Stop(context.Context, string) (*workload.Saved, error) {
+func (o *Orchestrator) Stop(context.Context, string, bool) (*workload.Saved, error) {
 	return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
 }
 

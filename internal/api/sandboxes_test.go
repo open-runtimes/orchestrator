@@ -30,11 +30,14 @@ func (o *stoppingOrchestrator) Delete(context.Context, string) error {
 	o.deleted++
 	return nil
 }
-func (o *stoppingOrchestrator) Stop(_ context.Context, id string) (*workload.Saved, error) {
+func (o *stoppingOrchestrator) Stop(_ context.Context, id string, wait bool) (*workload.Saved, error) {
 	if o.notPersistent {
 		return nil, apperrors.Conflict("sandbox " + id + " is not persistent")
 	}
 	o.stopped++
+	if !wait {
+		return nil, nil //nolint:nilnil // accepted, as the backend answers a stop that does not wait
+	}
 	return &workload.Saved{ETag: "etag", Size: 42}, nil
 }
 func (*stoppingOrchestrator) Ready(context.Context) error { return nil }
@@ -61,6 +64,29 @@ func TestStopSandbox_SavesAndAnswersWhatWasSaved(t *testing.T) {
 	var saved workload.Saved
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil || saved.ETag != "etag" || saved.Size != 42 {
 		t.Fatalf("stop body: got %s (%v)", rec.Body, err)
+	}
+}
+
+func TestStopSandbox_NoWaitAcceptsAndAnswersStopping(t *testing.T) {
+	t.Parallel()
+	orch := &stoppingOrchestrator{}
+
+	rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/stop?wait=false")
+
+	if rec.Code != http.StatusAccepted || orch.stopped != 1 || orch.deleted != 0 {
+		t.Fatalf("stop: got %d (stopped %d, deleted %d), want 202 after one accepted stop", rec.Code, orch.stopped, orch.deleted)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["state"] != sandbox.StateStopping {
+		t.Fatalf("stop body: got %s (%v)", rec.Body, err)
+	}
+}
+
+func TestStopSandbox_NoWaitNonPersistentConflicts(t *testing.T) {
+	t.Parallel()
+	orch := &stoppingOrchestrator{notPersistent: true}
+	if rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/stop?wait=false"); rec.Code != http.StatusConflict {
+		t.Fatalf("stop non-persistent: got %d, want 409", rec.Code)
 	}
 }
 

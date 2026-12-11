@@ -148,10 +148,17 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 // then tears it down. The save is confirmed before the pod goes: a stop that
 // cannot save fails and leaves the sandbox running, so its caller can retry
 // rather than lose the files.
-func (s *Service) Stop(ctx context.Context, id string) (*workload.Saved, error) {
-	saved, err := s.orchestrator.Stop(ctx, id)
+//
+// Without wait it returns nil once the backend has accepted the stop, and the
+// caller learns of its end from the sandbox.stopped callback.
+func (s *Service) Stop(ctx context.Context, id string, wait bool) (*workload.Saved, error) {
+	saved, err := s.orchestrator.Stop(ctx, id, wait)
 	if err != nil {
 		return nil, err
+	}
+	if saved == nil {
+		slog.Info("Sandbox stop accepted", "sandboxId", id)
+		return nil, nil //nolint:nilnil // accepted: the save runs in the background
 	}
 	slog.Info("Sandbox stopped", "sandboxId", id, "size", saved.Size)
 	return saved, nil
