@@ -372,10 +372,11 @@ How it works:
 
 - **The sandbox agent does the capture, from inside the sandbox.** Under gVisor the root filesystem's writes live in the sandbox's own memory-backed overlay, which nothing on the host can read as files. The agent records what the image contained when it starts, and a save archives what changed since — new and modified files plus a list of deletions — rather than the whole image.
 - **Restore happens before the sandbox reports `ready`**, so the first command sees the restored files. A `persist` object that does not exist yet is a first run, not an error.
-- **The sandbox never holds S3 credentials.** The claim carries a GET and a PUT [grant](jobs.md#artifacts) for exactly the `persist` object, and the agent asks the workload sidecar for a pre-signed URL over loopback (`SANDBOX_PERSIST_ENDPOINT`). Nothing outside the pod can ask, and nothing else in the bucket can be reached. The object must name an S3 profile the sandboxes service has, or the create fails `400`.
+- **The sandbox never holds S3 credentials.** The claim carries a GET and a PUT [grant](jobs.md#artifacts) for exactly the `persist` object and its delta, and the agent asks the workload sidecar for a pre-signed URL over loopback (`SANDBOX_PERSIST_ENDPOINT`). Nothing outside the pod can ask, and nothing else in the bucket can be reached. The object must name an S3 profile the sandboxes service has, or the create fails `400`.
 - **A stop that cannot save does not tear down.** It fails, and the sandbox keeps running so the caller can retry rather than lose the files. An idle `stop` that fails retries on the next tick of the idle rule.
 - **Resume is a create.** The orchestrator keeps no record of a stopped sandbox: the `persist` object *is* the stopped sandbox. A resumed sandbox gets a new agent URL (the old one died with its pod) and can be served by a warm pod like any other create.
-- **`DELETE` does not save**, and nothing deletes the `persist` object. Its lifetime belongs to the caller.
+- **Saves after the first are deltas.** Next to the `persist` object the agent keeps a delta, the same key with `.delta` appended: what changed since the full capture in `persist`. A save rewrites only the delta, and a resume applies `persist` and then the delta. When the delta would grow to half of `persist`, the save writes a new full capture instead, and the old delta is never applied again. A sandbox's storage is both objects.
+- **`DELETE` does not save**, and nothing deletes the `persist` object or its delta. Their lifetime belongs to the caller.
 
 The agent also saves on its own every few minutes while the sandbox runs, so a node failure costs that interval rather than the session.
 

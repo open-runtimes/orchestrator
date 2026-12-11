@@ -18,6 +18,13 @@ const (
 	// no destination.
 	PersistPresignPath = "/persist/presign"
 
+	// PersistDeltaPresignPath answers like PersistPresignPath for the claim's
+	// delta object (PersistDelta): what changed since the capture in the
+	// persist object, which the agent saves over and over without rewriting
+	// the whole capture. A workload that gets 404 here keeps every capture
+	// in the persist object.
+	PersistDeltaPresignPath = "/persist/delta/presign"
+
 	// PersistSavePath asks the workload for a final capture and waits for its
 	// upload: POST, Authorization: Bearer <claim token> → Saved. The control
 	// plane calls it before deleting a sandbox it is stopping.
@@ -33,6 +40,12 @@ const (
 // segment to it.
 func PersistEndpoint() string {
 	return "http://127.0.0.1:" + strconv.Itoa(DefaultAdminPort) + "/persist"
+}
+
+// PersistDelta is the delta object that goes with a persist object: the same
+// key with ".delta" appended.
+func PersistDelta(persist string) string {
+	return persist + ".delta"
 }
 
 // PersistPresign asks for a transfer URL: GET restores, PUT saves.

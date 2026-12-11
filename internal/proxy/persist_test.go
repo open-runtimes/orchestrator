@@ -37,19 +37,27 @@ func presignService(t *testing.T) *httptest.Server {
 // whose agent is backend.
 func persistProxy(t *testing.T, backend *httptest.Server) *Proxy {
 	t.Helper()
+	return persistProxyWith(t, backend, artifact.Grants{
+		"GET " + testPersist:            "grant-get",
+		"PUT " + testPersist:            "grant-put",
+		"GET " + testPersist + ".delta": "grant-delta-get",
+		"PUT " + testPersist + ".delta": "grant-delta-put",
+	})
+}
+
+// persistProxyWith arms a persistent claim carrying grants.
+func persistProxyWith(t *testing.T, backend *httptest.Server, grants artifact.Grants) *Proxy {
+	t.Helper()
 	cfg := poolConfig(t)
 	cfg.PresignEndpoint = presignService(t).URL
 	execCh := shimReader(t, cfg.Workspace)
 	p := startProxy(t, cfg)
 	status := postActivate(t, p, testClaimToken, workload.ClaimRequest{
-		ClaimID: "act-persist",
-		Command: "agent",
-		Port:    backendPort(t, backend),
-		Persist: testPersist,
-		S3Grants: artifact.Grants{
-			"GET " + testPersist: "grant-get",
-			"PUT " + testPersist: "grant-put",
-		},
+		ClaimID:  "act-persist",
+		Command:  "agent",
+		Port:     backendPort(t, backend),
+		Persist:  testPersist,
+		S3Grants: grants,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("persistent claim: got %d, want 200", status)
@@ -106,10 +114,48 @@ func TestPersistPresign(t *testing.T) {
 	}
 }
 
+// The delta route signs the persist object's delta, and nothing else.
+func TestPersistDeltaPresign(t *testing.T) {
+	backend := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	url := localURL(t, p.AdminAddr(), workload.PersistDeltaPresignPath)
+
+	status, body := postJSON(t, url, "", workload.PersistPresign{Method: "PUT"})
+	if status != http.StatusOK {
+		t.Fatalf("presign delta: got %d %s, want 200", status, body)
+	}
+	var signed workload.PersistURL
+	if err := json.Unmarshal(body, &signed); err != nil {
+		t.Fatalf("decode %q: %v", body, err)
+	}
+	if want := "https://signed/PUT/" + testPersist + ".delta"; signed.URL != want {
+		t.Fatalf("presign delta: got %q, want %q", signed.URL, want)
+	}
+}
+
+// A claim from a control plane before deltas carries no delta grants: the
+// route answers 404, which tells the agent to keep every capture whole.
+func TestPersistDeltaPresignWithoutDeltaGrants(t *testing.T) {
+	backend := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(backend.Close)
+	p := persistProxyWith(t, backend, artifact.Grants{
+		"GET " + testPersist: "grant-get",
+		"PUT " + testPersist: "grant-put",
+	})
+	url := localURL(t, p.AdminAddr(), workload.PersistDeltaPresignPath)
+	if status, body := postJSON(t, url, "", workload.PersistPresign{Method: "GET"}); status != http.StatusNotFound {
+		t.Fatalf("presign delta without grants: got %d %s, want 404", status, body)
+	}
+}
+
 func TestPersistRoutesNotArmedWithoutPersist(t *testing.T) {
 	p := startProxy(t, poolConfig(t))
 	if status, _ := postJSON(t, localURL(t, p.AdminAddr(), workload.PersistPresignPath), "", workload.PersistPresign{Method: "GET"}); status != http.StatusNotFound {
 		t.Fatalf("presign unarmed: got %d, want 404", status)
+	}
+	if status, _ := postJSON(t, localURL(t, p.AdminAddr(), workload.PersistDeltaPresignPath), "", workload.PersistPresign{Method: "GET"}); status != http.StatusNotFound {
+		t.Fatalf("delta presign unarmed: got %d, want 404", status)
 	}
 	if status, _ := postJSON(t, localURL(t, p.AdminAddr(), workload.PersistSavePath), testClaimToken, nil); status != http.StatusNotFound {
 		t.Fatalf("save unarmed: got %d, want 404", status)
