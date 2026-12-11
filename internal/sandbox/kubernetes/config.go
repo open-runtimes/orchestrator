@@ -31,6 +31,9 @@ const (
 	// homePath is HOME for the workload: writable, and outside the workspace
 	// so caches and dotfiles do not land among the user's files.
 	homePath = "/tmp"
+
+	// sandboxCPUBurst is how many times its declared cores a sandbox may use.
+	sandboxCPUBurst = 2
 )
 
 // Config holds configuration for the Kubernetes sandbox orchestrator.
@@ -205,10 +208,13 @@ func (c *Config) warmConfig() warm.Config {
 		WorkerImagePullPolicy:  c.WorkerImagePullPolicy,
 		RunAsUser:              c.RunAsUser,
 		Overcommit:             c.Overcommit,
-		// A sandbox gets the cores it was sized for, no more: it runs
+		// A sandbox is capped at twice the cores it was sized for: it runs
 		// untrusted code on the build pool, and gVisor reports the quota as
-		// its core count (runsc cpu-num-from-quota).
+		// its core count (runsc cpu-num-from-quota). At the declared cores,
+		// the agent's filesystem walk and restore ran 5-8x slower under
+		// gVisor (a 69k-file save walk took 27-42 s at 0.5 cores).
 		CPULimit:           true,
+		CPUBurst:           sandboxCPUBurst,
 		Tolerations:        c.Tolerations,
 		NodeSelector:       c.NodeSelector,
 		PodSecurityContext: c.PodSecurityContext,

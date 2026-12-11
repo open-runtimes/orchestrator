@@ -287,6 +287,22 @@ func TestBuildPod_CPULimit(t *testing.T) {
 	}
 }
 
+// A burst multiplies the declared cores into the cap, and warm pods built
+// under another burst are rebuilt.
+func TestBuildPod_CPUBurst(t *testing.T) {
+	t.Parallel()
+	doubled := containerNamed(t, testBuilder(t, func(c *Config) { c.CPULimit = true; c.CPUBurst = 2 }).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if got := doubled.Resources.Limits.Cpu().MilliValue(); got != 1000 {
+		t.Errorf("cpu limit: want 1000m, got %dm", got)
+	}
+	if poolSpecHash(mapperPool(), Config{CPULimit: true, CPUBurst: 2}) == poolSpecHash(mapperPool(), Config{CPULimit: true}) {
+		t.Error("the hash must cover the burst, or warm pods built under the old cap keep it")
+	}
+	if poolSpecHash(mapperPool(), Config{CPULimit: true, CPUBurst: 1}) != poolSpecHash(mapperPool(), Config{CPULimit: true}) {
+		t.Error("a burst of 1 is the plain cap and must not rebuild warm pods")
+	}
+}
+
 // The kubelet sets the pod's cgroup limit for a resource only when every
 // container declares one, init containers included. Under gVisor that pod
 // cgroup is the only limit on the sandbox, so each container must declare both
