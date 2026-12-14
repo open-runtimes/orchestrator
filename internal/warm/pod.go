@@ -26,9 +26,14 @@ import (
 const (
 	VolumeWorkspace = "workspace"
 	VolumeTmp       = "tmp"
-	workspacePath   = config.DefaultWorkspace
-	shimName        = ".pool/shim"
-	shimPath        = workspacePath + "/" + shimName
+	// VolumeShim holds the shim's FIFO and log, apart from the workspace: a
+	// mounting pod's workspace is the node agent's, which gVisor does not share
+	// between containers, so a FIFO there never connects the sidecar and shim.
+	VolumeShim    = "pool-shim"
+	workspacePath = config.DefaultWorkspace
+	shimDirPath   = "/var/run/pool-shim"
+	shimName      = ".pool/shim"
+	shimPath      = workspacePath + "/" + shimName
 
 	portNameProxy          = "proxy"
 	portNameAdmin          = "admin"
@@ -111,6 +116,7 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 			Volumes: append([]corev1.Volume{
 				{Name: VolumeWorkspace, VolumeSource: workspaceVolume},
 				{Name: VolumeTmp, EmptyDir: &corev1.EmptyDirVolumeSource{}},
+				{Name: VolumeShim, EmptyDir: &corev1.EmptyDirVolumeSource{}},
 			}, podVolumes...),
 			InitContainers: initContainers(cfg, token, mounting),
 			Containers:     []corev1.Container{workloadContainer(p, cfg)},
@@ -126,6 +132,9 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 	if p.RuntimeClass == deployment.RuntimeClassGvisor && mounting == nil {
 		maps.Copy(warmPod.Annotations, gvisorWorkspaceHints())
 	}
+	if p.RuntimeClass == deployment.RuntimeClassGvisor {
+		maps.Copy(warmPod.Annotations, gvisorShareHints(VolumeShim))
+	}
 	return warmPod
 }
 
@@ -137,10 +146,14 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 // volume's source from its name and serves an emptyDir hinted this way as a
 // pod-wide tmpfs, so the workspace counts against the pod's memory.
 // A mounting pool keeps its own propagating volume and gets no hint.
-func gvisorWorkspaceHints() map[string]string {
+func gvisorWorkspaceHints() map[string]string { return gvisorShareHints(VolumeWorkspace) }
+
+// gvisorShareHints shares an emptyDir between the pod's containers under
+// gVisor, as one tmpfs, so a FIFO in it connects them.
+func gvisorShareHints(volume string) map[string]string {
 	return map[string]string{
-		"dev.gvisor.spec.mount." + VolumeWorkspace + ".share": "pod",
-		"dev.gvisor.spec.mount." + VolumeWorkspace + ".type":  "tmpfs",
+		"dev.gvisor.spec.mount." + volume + ".share": "pod",
+		"dev.gvisor.spec.mount." + volume + ".type":  "tmpfs",
 	}
 }
 
@@ -160,6 +173,8 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if spec.RuntimeClass == deployment.RuntimeClassGvisor && !spec.Mounts {
 		encoded = append(encoded, " gvisor-workspace"...)
 	}
+	// A pod built before the shim had its own volume waits on the FIFO elsewhere.
+	encoded = append(encoded, " shim-volume"...)
 	// The consumer's environment is part of the pod: a pod built before it
 	// changed lacks it and must be replaced.
 	if cfg.WorkloadEnv != nil {
@@ -271,6 +286,7 @@ func proxyContainer(cfg Config, token string, mounting *kube.Mounting) corev1.Co
 	if cfg.PresignEndpoint != "" {
 		env = append(env, corev1.EnvVar{Name: artifact.EnvPresignEndpoint, Value: cfg.PresignEndpoint})
 	}
+	env = append(env, shimEnv())
 	return corev1.Container{
 		Name:            ContainerProxy,
 		Image:           cfg.SidecarImage,
@@ -290,7 +306,7 @@ func proxyContainer(cfg Config, token string, mounting *kube.Mounting) corev1.Co
 		},
 		RestartPolicy:   &alwaysRestart,
 		Resources:       sidecarResources(cfg),
-		VolumeMounts:    []corev1.VolumeMount{workspace},
+		VolumeMounts:    []corev1.VolumeMount{workspace, shimMount()},
 		SecurityContext: security,
 	}
 }
@@ -357,6 +373,7 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 	if volume != workspacePath {
 		env = append(env, corev1.EnvVar{Name: envSharedVolume, Value: volume})
 	}
+	env = append(env, shimEnv())
 
 	_, workerVolumeMounts := kube.PersistentVolumes(p.Volumes)
 	return corev1.Container{
@@ -369,10 +386,18 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 		VolumeMounts: append([]corev1.VolumeMount{
 			workerWorkspaceMount(p, volume),
 			{Name: VolumeTmp, MountPath: "/tmp"},
+			shimMount(),
 		}, workerVolumeMounts...),
 		Resources:       workloadResources(p, cfg),
 		SecurityContext: security,
 	}
+}
+
+// shimEnv and shimMount give the sidecar and the workload the shim's volume.
+func shimEnv() corev1.EnvVar { return corev1.EnvVar{Name: config.EnvShimDir, Value: shimDirPath} }
+
+func shimMount() corev1.VolumeMount {
+	return corev1.VolumeMount{Name: VolumeShim, MountPath: shimDirPath}
 }
 
 // workloadVolume is where the workload container mounts the workspace volume.

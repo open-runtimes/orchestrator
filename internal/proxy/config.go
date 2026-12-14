@@ -59,7 +59,8 @@ type Config struct {
 	// Target is ignored in pool mode.
 	ClaimToken string // bearer token required to claim; empty = direct mode
 	TargetHost string // host the claimed workload serves on, joined with the claim's Port
-	Workspace  string // shared volume: artifact root + shim FIFO directory
+	Workspace  string // shared volume: artifact root
+	ShimDir    string // where the shim's exec FIFO is: the workspace unless the pod says otherwise
 
 	// PresignEndpoint is the service that redeems S3Grants for pre-signed
 	// s3:// URLs; a claim brings grants of its own.
@@ -98,6 +99,7 @@ func LoadConfigFromEnv() Config {
 		ExtraPorts: parsePorts(config.GetEnv(workload.EnvExtraPorts, "")),
 		AnyPort:    config.GetEnv(workload.EnvAnyPort, "") == "true",
 		Workspace:  config.Workspace(),
+		ShimDir:    config.ShimDir(),
 
 		PresignEndpoint: config.GetEnv(artifact.EnvPresignEndpoint, ""),
 		S3Grants:        artifact.ParseGrants(config.GetEnv(artifact.EnvS3Grants, "")),

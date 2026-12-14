@@ -32,14 +32,15 @@ const shimOpenTimeout = 10 * time.Second
 // gate remains the final defense against duplicate activation. See claim.go.
 type pool struct {
 	token     string // bearer token required on workload.ClaimPath
-	workspace string // shared volume: artifacts materialize here, the shim FIFO lives here
+	workspace string // shared volume: artifacts materialize here
+	shimDir   string // the shim's FIFO lives here; the workspace when unset
 
 	claimed atomic.Bool                         // claim gate: the first CAS wins, forever
 	state   atomic.Pointer[workload.ClaimState] // published record; written only by the claim winner
 }
 
 func newPool(cfg Config) *pool {
-	pl := &pool{token: cfg.ClaimToken, workspace: cfg.Workspace}
+	pl := &pool{token: cfg.ClaimToken, workspace: cfg.Workspace, shimDir: cmp.Or(cfg.ShimDir, cfg.Workspace)}
 	pl.state.Store(&workload.ClaimState{})
 	return pl
 }
@@ -220,12 +221,12 @@ func (pl *pool) signalShim(ctx context.Context, payload workload.ShimExec) error
 	return nil
 }
 
-// openFIFO opens the workspace FIFO write-only. A plain blocking open would
+// openFIFO opens the shim's FIFO write-only. A plain blocking open would
 // hang forever if the shim is gone, so open O_NONBLOCK — which fails until a
 // reader exists — and retry briefly; no reader within shimOpenTimeout means
 // the shim isn't there.
 func (pl *pool) openFIFO(ctx context.Context) (*os.File, error) {
-	path := filepath.Join(pl.workspace, workload.ShimFIFOName)
+	path := filepath.Join(pl.shimDir, workload.ShimFIFOName)
 	deadline := time.Now().Add(shimOpenTimeout)
 	for {
 		fifo, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)

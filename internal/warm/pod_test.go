@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"orchestrator/internal/config"
 	"orchestrator/internal/mountagent"
 	"orchestrator/internal/pool"
 	"orchestrator/internal/workload"
@@ -63,8 +64,8 @@ func TestBuildPod_Shape(t *testing.T) {
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Error("service account token must not be mounted")
 	}
-	if len(pod.Spec.Volumes) != 2 {
-		t.Fatalf("want workspace + tmp volumes, got %v", pod.Spec.Volumes)
+	if len(pod.Spec.Volumes) != 3 {
+		t.Fatalf("want workspace + tmp + shim volumes, got %v", pod.Spec.Volumes)
 	}
 
 	if len(pod.Spec.InitContainers) != 2 {
@@ -116,11 +117,11 @@ func TestBuildPod_Shape(t *testing.T) {
 	if worker.WorkingDir != workspacePath {
 		t.Errorf("workload workdir: got %q", worker.WorkingDir)
 	}
-	if len(worker.Env) != 2 || worker.Env[0].Name != "A" || worker.Env[1].Name != "B" {
+	if len(worker.Env) != 3 || worker.Env[0].Name != "A" || worker.Env[1].Name != "B" || worker.Env[2].Name != config.EnvShimDir {
 		t.Errorf("workload env (sorted): got %v", worker.Env)
 	}
-	if len(worker.VolumeMounts) != 2 {
-		t.Errorf("workload mounts (workspace + tmp): got %v", worker.VolumeMounts)
+	if len(worker.VolumeMounts) != 3 {
+		t.Errorf("workload mounts (workspace + tmp + shim): got %v", worker.VolumeMounts)
 	}
 }
 
@@ -235,6 +236,49 @@ func TestBuildPod_GvisorWorkspaceHints(t *testing.T) {
 		}
 		if _, ok := annotations[share]; ok {
 			t.Errorf("tier %q: want no gVisor mount hint, got %v", tier, annotations)
+		}
+	}
+}
+
+// The shim and the sidecar meet on an emptyDir of their own, shared at pod
+// level under gVisor: a mounting pod's workspace is the node agent's, which
+// gVisor does not share between containers.
+func TestBuildPod_ShimVolume(t *testing.T) {
+	t.Parallel()
+	builder := testBuilder(t, func(c *Config) { c.MountAgentPort = 9878 })
+	share := "dev.gvisor.spec.mount." + VolumeShim + ".share"
+
+	for _, tc := range []struct {
+		tier   string
+		mounts bool
+	}{
+		{deployment.RuntimeClassGvisor, true},
+		{deployment.RuntimeClassGvisor, false},
+		{deployment.RuntimeClassRunc, true},
+	} {
+		p := mapperPool()
+		p.RuntimeClass, p.Mounts = tc.tier, tc.mounts
+		pod := builder.buildPod(p, "std", "pool-std-1", "token")
+
+		if !slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool {
+			return v.Name == VolumeShim && v.EmptyDir != nil
+		}) {
+			t.Errorf("tier %q mounts %v: no shim emptyDir in %v", tc.tier, tc.mounts, pod.Spec.Volumes)
+		}
+		if shared := pod.Annotations[share] == "pod"; shared != (tc.tier == deployment.RuntimeClassGvisor) {
+			t.Errorf("tier %q mounts %v: shim volume shared %v, annotations %v", tc.tier, tc.mounts, shared, pod.Annotations)
+		}
+		proxy := pod.Spec.InitContainers[len(pod.Spec.InitContainers)-1]
+		for _, c := range []corev1.Container{proxy, pod.Spec.Containers[0]} {
+			mounted := slices.ContainsFunc(c.VolumeMounts, func(m corev1.VolumeMount) bool {
+				return m.Name == VolumeShim && m.MountPath == shimDirPath
+			})
+			told := slices.ContainsFunc(c.Env, func(e corev1.EnvVar) bool {
+				return e.Name == config.EnvShimDir && e.Value == shimDirPath
+			})
+			if !mounted || !told {
+				t.Errorf("tier %q mounts %v, container %s: shim dir mounted %v env %v", tc.tier, tc.mounts, c.Name, mounted, told)
+			}
 		}
 	}
 }
@@ -569,8 +613,8 @@ func TestBuildPod_OperatorPodSecurity(t *testing.T) {
 		t.Error("a pod security change must replace warm pods")
 	}
 	encoded, _ := json.Marshal(mapperPool())
-	// Pods built before service links were turned off are replaced.
-	encoded = append(encoded, " no-service-links"...)
+	// Pods built before the shim volume, or with service links on, are replaced.
+	encoded = append(encoded, " shim-volume no-service-links"...)
 	if want := fmt.Sprintf("sha256:%x", sha256.Sum256(encoded)); poolSpecHash(mapperPool(), Config{}) != want {
 		t.Error("with no pod security set the hash changed")
 	}

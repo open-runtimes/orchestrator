@@ -15,6 +15,16 @@ const (
 	DefaultWorkspace = "/workspace"
 )
 
+// EnvShimDir carries the directory the pool shim and the sidecar meet in (its
+// exec FIFO and its log) when that is not the workspace: a pod whose workspace
+// a node agent serves keeps them on a volume of their own, because only an
+// emptyDir can be shared between containers under gVisor.
+const EnvShimDir = "POOL_SHIM_DIR"
+
 // Workspace returns the shared workspace path this process was given, or the
 // default when it was given none.
 func Workspace() string { return GetEnv(EnvSharedVolume, DefaultWorkspace) }
+
+// ShimDir returns where the shim's FIFO and log live: the directory this
+// process was given, or else the workspace.
+func ShimDir() string { return GetEnv(EnvShimDir, Workspace()) }
