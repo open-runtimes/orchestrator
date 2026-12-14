@@ -1055,3 +1055,31 @@ func TestRunner_ArtifactDirResolvesAMountImage(t *testing.T) {
 		t.Fatalf("image from the artifact directory not extracted: %v", err)
 	}
 }
+
+func TestRunner_FailedSourcelessMountGivesTheTargetItsFilesBack(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "data", "README.md"), []byte("base"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewRunner("test-job", workspace, 10, WithMounter(&failingMounter{}))
+	if err := runner.Mount(t.Context(), []artifact.Artifact{&artifact.Mount{ID: "m", Out: "data", Writable: true}}); err == nil {
+		t.Fatal("Mount() error = nil, want the mounter's failure")
+	}
+
+	if got, err := os.ReadFile(filepath.Join(workspace, "data", "README.md")); err != nil || string(got) != "base" {
+		t.Fatalf("README.md after a failed mount = %q, %v; want it back in the target", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "data", ".lower")); !os.IsNotExist(err) {
+		t.Fatalf("lower directory remains after a failed mount: %v", err)
+	}
+}
+
+type failingMounter struct{ fakeMounter }
+
+func (f *failingMounter) Mount(string, string, mount.Opts) error {
+	return errors.New("mount refused")
+}

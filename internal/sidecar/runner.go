@@ -529,7 +529,11 @@ func (r *Runner) establishMounts(ctx context.Context, mounts []*artifact.Mount) 
 				UpperOnDisk: m.Sync != "",
 				Layers:      r.layers[m.ID],
 			})
-			if err != nil && sourceDir {
+			switch {
+			case err != nil && m.In == "":
+				// The lower holds the target's own files: give them back.
+				_ = r.inWorkspace(func(ws *os.Root) error { return returnLower(ws, target, source) })
+			case err != nil && sourceDir:
 				_ = r.inWorkspace(func(ws *os.Root) error { return ws.RemoveAll(source) })
 			}
 		}
@@ -603,14 +607,29 @@ func (r *Runner) targetMountLower(targetRel, lowerRel string) error {
 				continue
 			}
 			if err := ws.Rename(filepath.Join(targetRel, e.Name()), filepath.Join(lowerRel, e.Name())); err != nil {
-				return fmt.Errorf("move %s into lower directory: %w", e.Name(), err)
+				return errors.Join(fmt.Errorf("move %s into lower directory: %w", e.Name(), err), returnLower(ws, targetRel, lowerRel))
 			}
 		}
 		if err := artifact.MakeWritable(ws, lowerRel); err != nil {
-			return fmt.Errorf("make lower writable: %w", err)
+			return errors.Join(fmt.Errorf("make lower writable: %w", err), returnLower(ws, targetRel, lowerRel))
 		}
 		return nil
 	})
+}
+
+// returnLower undoes targetMountLower: what it moved into the lower goes back
+// to the target, so a failed mount leaves the target's files where they were.
+func returnLower(ws *os.Root, targetRel, lowerRel string) error {
+	entries, err := fs.ReadDir(ws.FS(), filepath.ToSlash(lowerRel))
+	if err != nil {
+		return fmt.Errorf("read lower directory: %w", err)
+	}
+	for _, e := range entries {
+		if err := ws.Rename(filepath.Join(lowerRel, e.Name()), filepath.Join(targetRel, e.Name())); err != nil {
+			return fmt.Errorf("return %s to the mount target: %w", e.Name(), err)
+		}
+	}
+	return ws.Remove(lowerRel)
 }
 
 // inWorkspace runs fn against the workspace opened as a root, so the sidecar's
