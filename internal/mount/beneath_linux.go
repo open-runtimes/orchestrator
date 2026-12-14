@@ -66,10 +66,18 @@ func (b Beneath) Mount(source, target string, opts Opts) error {
 		// workspace through its own ID-mapped volume, cannot map back.
 		return errors.New("a synced mount is not supported in a user-namespaced pod")
 	}
+	// Count what this mount adds, not only what is there: a writable image
+	// mount takes up to three entries (lower, tmpfs scratch, overlay), plus
+	// one per layer.
+	added := 1
+	if opts.Writable {
+		added = 3
+	}
+	added += len(layers)
 	if n, err := countMountsUnder(root.Path()); err != nil {
 		return err
-	} else if n+len(layers) >= MaxMounts {
-		return fmt.Errorf("workspace already holds %d mounts and %d more were asked for (limit %d)", n, len(layers), MaxMounts)
+	} else if n+added > MaxMounts {
+		return fmt.Errorf("workspace already holds %d mounts and this one needs %d more (limit %d)", n, added, MaxMounts)
 	}
 	t, err := root.MkdirAll(target, 0o755)
 	if err != nil {
