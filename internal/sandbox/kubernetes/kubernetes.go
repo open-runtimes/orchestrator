@@ -229,7 +229,7 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 			env = map[string]string{}
 		}
 		env[workload.EnvPersistEndpoint] = workload.PersistEndpoint()
-		if exclude := persistExclude(volumeIn(p), req.Artifacts); len(exclude) > 0 {
+		if exclude := persistExclude(p, req.Artifacts); len(exclude) > 0 {
 			// Added to what the caller excludes, never in place of it.
 			if own := env[workload.EnvPersistExclude]; own != "" {
 				exclude = append([]string{own}, exclude...)
@@ -257,9 +257,21 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 // persistExclude is what the claim's mounts occupy, relative to the root the
 // agent captures. The sidecar makes all of it again when it mounts, and a
 // synced mount saves its tree itself, so the agent capturing it too would
-// only make every save and restore carry the mount's whole tree.
-func persistExclude(volume string, artifacts []artifact.Artifact) []string {
+// only make every save and restore carry the mount's whole tree. A linked
+// sandbox also leaves out the files the pod keeps beside its workspace, both
+// where they are and where a capture saved before the link held them, so an
+// older capture does not restore them into the workspace.
+func persistExclude(p *pool.Spec, artifacts []artifact.Artifact) []string {
+	volume := volumeIn(p)
 	var out []string
+	if linked(p) {
+		for _, name := range volumeFiles() {
+			out = append(out,
+				strings.TrimPrefix(path.Join(volume, name), "/"),
+				strings.TrimPrefix(path.Join(workspacePath, name), "/"),
+			)
+		}
+	}
 	for _, a := range artifacts {
 		if m, ok := a.(*artifact.Mount); ok {
 			for _, p := range m.Footprint() {

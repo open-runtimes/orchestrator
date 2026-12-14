@@ -132,15 +132,11 @@ func newTestManager(t *testing.T, pools ...pool.Pool) (*Manager, *fake.Clientset
 // have produced it (labels, Ready condition, IP — no token anywhere: claim
 // tokens are derived from the pod name).
 func warmPodFixture(m *Manager, poolID, name, ip string) *corev1.Pod {
-	annotations := map[string]string{}
-	if p := m.byID[poolID]; p != nil {
-		annotations[annotationPoolSpecHash] = poolSpecHash(&p.Spec, m.cfg)
-	}
 	return &corev1.Pod{
 		Name:        name,
 		Namespace:   testNS,
 		Labels:      m.PoolLabels(poolID),
-		Annotations: annotations,
+		Annotations: m.PoolAnnotations(poolID),
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			PodIP: ip,
@@ -189,6 +185,29 @@ func TestClaim_ConflictRetriesNextPod(t *testing.T) {
 	}
 	if pod.Name != "pod-b" {
 		t.Errorf("want the next warm pod after a 409, got %s", pod.Name)
+	}
+}
+
+// A pod built from another spec, or with no record of its spec, is never
+// claimed, even before the reconcile replaces it: it may lack what every pod
+// now gets.
+func TestClaim_SkipsPodsBuiltFromAnotherSpec(t *testing.T) {
+	t.Parallel()
+	m, cs, _ := newTestManager(t, testPool("std"))
+	old := warmPodFixture(m, "std", "pod-a", "10.0.0.1")
+	old.Annotations[annotationPoolSpecHash] = "sha256:old"
+	addPod(t, cs, old)
+	hashless := warmPodFixture(m, "std", "pod-0", "10.0.0.3")
+	hashless.Annotations = nil
+	addPod(t, cs, hashless)
+	addPod(t, cs, warmPodFixture(m, "std", "pod-b", "10.0.0.2"))
+
+	pod, err := m.Claim(t.Context(), m.Pool("std"), &workload.ClaimRequest{ClaimID: "act1"}, Binding{})
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if pod.Name != "pod-b" {
+		t.Errorf("claimed %s, want the pod built from the current spec", pod.Name)
 	}
 }
 

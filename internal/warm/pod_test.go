@@ -57,6 +57,9 @@ func TestBuildPod_Shape(t *testing.T) {
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
 		t.Errorf("restart policy: want Never, got %s", pod.Spec.RestartPolicy)
 	}
+	if pod.Spec.EnableServiceLinks == nil || *pod.Spec.EnableServiceLinks {
+		t.Error("service links must be off, or the namespace's services show in the workload's environment")
+	}
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Error("service account token must not be mounted")
 	}
@@ -553,8 +556,7 @@ func TestPoolSpecHash_AgentImage(t *testing.T) {
 
 // The operator's pod security context reaches every warm pod alongside the
 // default seccomp profile, and replaces the pool's warm pods when it changes;
-// with none set, the hash is what it was before pod security existed, so an
-// upgrade replaces nothing.
+// with none set, it adds nothing to the hash.
 func TestBuildPod_OperatorPodSecurity(t *testing.T) {
 	t.Parallel()
 	security := corev1.PodSecurityContext{FSGroup: new(int64(2000))}
@@ -567,8 +569,10 @@ func TestBuildPod_OperatorPodSecurity(t *testing.T) {
 		t.Error("a pod security change must replace warm pods")
 	}
 	encoded, _ := json.Marshal(mapperPool())
+	// Pods built before service links were turned off are replaced.
+	encoded = append(encoded, " no-service-links"...)
 	if want := fmt.Sprintf("sha256:%x", sha256.Sum256(encoded)); poolSpecHash(mapperPool(), Config{}) != want {
-		t.Error("with no pod security set the hash changed, so an upgrade would replace every warm pod")
+		t.Error("with no pod security set the hash changed")
 	}
 }
 

@@ -65,8 +65,9 @@ func TestRevisionClaimsWarmPoolPod(t *testing.T) {
 	}
 	warmPod := &corev1.Pod{
 		Name: "pool-node-abc", Namespace: o.namespace,
-		Labels: map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
-		Status: corev1.PodStatus{PodIP: "10.0.0.8", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		Labels:      map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
+		Annotations: o.pools.PoolAnnotations("node"),
+		Status:      corev1.PodStatus{PodIP: "10.0.0.8", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	if _, err := cs.CoreV1().Pods(o.namespace).Create(t.Context(), warmPod, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -119,8 +120,9 @@ func TestRevisionClaimDoesNotWaitForServing(t *testing.T) {
 	}
 	warmPod := &corev1.Pod{
 		Name: "pool-node-slow", Namespace: o.namespace,
-		Labels: map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
-		Status: corev1.PodStatus{PodIP: "10.0.0.7", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		Labels:      map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
+		Annotations: o.pools.PoolAnnotations("node"),
+		Status:      corev1.PodStatus{PodIP: "10.0.0.7", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	if _, err := cs.CoreV1().Pods(o.namespace).Create(t.Context(), warmPod, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -246,8 +248,9 @@ func TestExistingRevisionUsesMatchingPoolAddedLater(t *testing.T) {
 	}
 	warmPod := &corev1.Pod{
 		Name: "pool-node-later", Namespace: o.namespace,
-		Labels: map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
-		Status: corev1.PodStatus{PodIP: "10.0.0.9", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+		Labels:      map[string]string{warm.LabelManagedBy: ManagedByValue, "pool.id": "node"},
+		Annotations: o.pools.PoolAnnotations("node"),
+		Status:      corev1.PodStatus{PodIP: "10.0.0.9", Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 	if _, err := cs.CoreV1().Pods(o.namespace).Create(t.Context(), warmPod, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

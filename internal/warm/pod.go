@@ -56,6 +56,16 @@ func (m *Manager) PoolLabels(poolID string) map[string]string {
 	}
 }
 
+// PoolAnnotations are what a warm pod of a declared pool is built with: the
+// hash of the spec it came from, without which it is never claimed.
+func (m *Manager) PoolAnnotations(poolID string) map[string]string {
+	annotations := map[string]string{}
+	if p := m.byID[poolID]; p != nil {
+		annotations[annotationPoolSpecHash] = poolSpecHash(&p.Spec, m.cfg)
+	}
+	return annotations
+}
+
 // buildPod maps a pod shape onto one warm pod, named {prefix}-{id}-{suffix} (the
 // name is chosen by the caller — the claim token derives from it). All
 // containers share an emptyDir workspace:
@@ -91,10 +101,13 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			TerminationGracePeriodSeconds: gracePeriod(p),
 			AutomountServiceAccountToken:  &autoMount,
-			Tolerations:                   cfg.Tolerations,
-			NodeSelector:                  cfg.NodeSelector,
-			Affinity:                      cfg.Pin.Affinity(p.PlacementKey),
-			SecurityContext:               kube.PodSecurity(cfg.PodSecurityContext),
+			// The namespace's services are no business of a workload, and
+			// their addresses would show in its environment.
+			EnableServiceLinks: new(false),
+			Tolerations:        cfg.Tolerations,
+			NodeSelector:       cfg.NodeSelector,
+			Affinity:           cfg.Pin.Affinity(p.PlacementKey),
+			SecurityContext:    kube.PodSecurity(cfg.PodSecurityContext),
 			Volumes: append([]corev1.Volume{
 				{Name: VolumeWorkspace, VolumeSource: workspaceVolume},
 				{Name: VolumeTmp, EmptyDir: &corev1.EmptyDirVolumeSource{}},
@@ -183,6 +196,9 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if cfg.Agent.Image != "" {
 		encoded = append(encoded, " agent-image "+cfg.Agent.Image...)
 	}
+	// A pod built with service links shows every service in the namespace,
+	// and the API server, to the workload: it must be replaced, not claimed.
+	encoded = append(encoded, " no-service-links"...)
 	if security, _ := json.Marshal(cfg.PodSecurityContext); string(security) != "{}" {
 		encoded = append(encoded, security...)
 	}

@@ -20,12 +20,6 @@ import (
 	"syscall"
 )
 
-// logFileName holds the shim's own logs, relative to the workspace. NOT
-// stdout/stderr: the container's output stream is the workload's activation
-// output — collected verbatim by the pool backends — and shim noise must not
-// pollute it.
-const logFileName = ".pool-shim.log"
-
 func main() {
 	var installTo string
 	flag.StringVar(&installTo, "install", "", "copy this binary to the given path and exit (the shim-install init container: the pool image is the user's runtime and has no shim)")
@@ -54,9 +48,10 @@ func main() {
 
 // logSink opens the workspace log file, falling back to discard — a shim
 // that cannot log must still activate, and must never write to the
-// workload's output stream.
+// workload's output stream: the container's output stream is the workload's
+// activation output, collected verbatim by the pool backends.
 func logSink(workspace string) io.Writer {
-	f, err := os.OpenFile(filepath.Join(workspace, logFileName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(workspace, workload.ShimLogName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return io.Discard
 	}
@@ -124,9 +119,7 @@ func run(workspace string) error {
 	if err != nil {
 		shell = "/bin/sh"
 	}
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, workload.EnvShimFIFOOwner+"=")
-	})
+	env := workloadEnv(workload.EnvShimFIFOOwner)
 	for k, v := range payload.Environment {
 		env = append(env, k+"="+v)
 	}
@@ -150,12 +143,24 @@ func run(workspace string) error {
 // execPrewarm replaces the shim with the prewarm program, which takes over
 // the FIFO. It returns only if the exec failed.
 func execPrewarm(path, fifoPath string) error {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, workload.EnvShimFIFOOwner+"=") || strings.HasPrefix(kv, workload.EnvShimPrewarm+"=")
-	})
-	env = append(env, workload.EnvShimFIFO+"="+fifoPath)
+	env := append(workloadEnv(workload.EnvShimFIFOOwner, workload.EnvShimPrewarm), workload.EnvShimFIFO+"="+fifoPath)
 	slog.Info("Prewarming", "path", path)
 	return syscall.Exec(path, []string{path}, env)
+}
+
+// workloadEnv is the shim's environment as the workload gets it: without the
+// shim's own settings, named in drop, and without the API server's address,
+// which the kubelet writes into every container whatever the pod says
+// (KUBERNETES_SERVICE_HOST, KUBERNETES_PORT_443_TCP and the rest). A workload
+// has no use for the cluster it runs on, and a sandbox's user should not see
+// it. The claim's own environment is added after, so it can still set them.
+func workloadEnv(drop ...string) []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(drop, name) ||
+			strings.HasPrefix(name, "KUBERNETES_SERVICE_") ||
+			name == "KUBERNETES_PORT" || strings.HasPrefix(name, "KUBERNETES_PORT_")
+	})
 }
 
 // handOver lets the sidecar open the FIFO's write end when the workload keeps
