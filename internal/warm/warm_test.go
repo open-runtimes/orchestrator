@@ -192,6 +192,25 @@ func TestClaim_ConflictRetriesNextPod(t *testing.T) {
 	}
 }
 
+// A pod built from another spec is never claimed, even before the reconcile
+// replaces it: it may lack what every pod now gets.
+func TestClaim_SkipsPodsBuiltFromAnotherSpec(t *testing.T) {
+	t.Parallel()
+	m, cs, _ := newTestManager(t, testPool("std"))
+	old := warmPodFixture(m, "std", "pod-a", "10.0.0.1")
+	old.Annotations[annotationPoolSpecHash] = "sha256:old"
+	addPod(t, cs, old)
+	addPod(t, cs, warmPodFixture(m, "std", "pod-b", "10.0.0.2"))
+
+	pod, err := m.Claim(t.Context(), m.Pool("std"), &workload.ClaimRequest{ClaimID: "act1"}, Binding{})
+	if err != nil {
+		t.Fatalf("Claim: %v", err)
+	}
+	if pod.Name != "pod-b" {
+		t.Errorf("claimed %s, want the pod built from the current spec", pod.Name)
+	}
+}
+
 func TestClaim_TokenIsDerivedFromPodName(t *testing.T) {
 	t.Parallel()
 	m, cs, sidecar := newTestManager(t, testPool("std"))
