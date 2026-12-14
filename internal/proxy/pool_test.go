@@ -313,6 +313,8 @@ func (f *fakeMounter) Unmount(target string) error {
 	return nil
 }
 
+func (f *fakeMounter) Snapshot(_, _ string) error { return nil }
+
 func (f *fakeMounter) IsMounted(string) (bool, error) {
 	return false, nil
 }

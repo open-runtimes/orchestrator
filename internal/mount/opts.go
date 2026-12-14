@@ -5,7 +5,10 @@
 // mounts from outside the pod through a Root confined to the pod's workspace.
 package mount
 
-import "path/filepath"
+import (
+	"path/filepath"
+	"strconv"
+)
 
 // Opts configures a mount. The zero value is a plain read-only image mount;
 // Writable layers an overlay on top, and SizeMiB caps it (0 = kernel default).
@@ -23,12 +26,29 @@ type Opts struct {
 	// outlives each write and can be read by the artifact runner. SizeMiB does
 	// not apply — the workspace volume's own limit does.
 	UpperOnDisk bool `json:"upperOnDisk,omitempty"`
+	// Layers are filesystem images stacked above the source in a writable
+	// mount's overlay, newest first, each a workspace path like the source.
+	// A synced mount restores its earlier sessions this way: each session's
+	// upper became one image, and mounting them replaces copying them back.
+	// Whiteouts and opaque directories in a layer hide what lies beneath it,
+	// as in any overlay lower.
+	Layers []string `json:"layers,omitempty"`
 }
 
 // LowerDir lives inside the directory that is about to become the mount point.
 // Once the bind or overlay is established at target, the implementation lower
 // is hidden from the worker; unmounting target reveals it for cleanup.
 func LowerDir(target string) string { return filepath.Join(target, ".lower") }
+
+// LayersDir holds a writable mount's layers, each loop-mounted at
+// LayerDir(target, i). Like LowerDir it lives inside the mount point, hidden
+// once the overlay is up.
+func LayersDir(target string) string { return filepath.Join(target, ".layers") }
+
+// LayerDir is where Layers[i] is mounted.
+func LayerDir(target string, i int) string {
+	return filepath.Join(LayersDir(target), strconv.Itoa(i))
+}
 
 // ScratchDir holds an overlay's upper and work layers. It stays a sibling of
 // target because a writable overlay must keep its upper accessible to the

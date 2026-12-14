@@ -15,6 +15,9 @@ type Mounter interface {
 	Mount(source, target string, opts mount.Opts) error
 	Unmount(target string) error
 	IsMounted(target string) (bool, error)
+	// Snapshot writes the upper layer of the writable mount at target to out
+	// as an erofs image that a later Mount can stack in opts.Layers.
+	Snapshot(target, out string) error
 }
 
 // splitMounts separates mount artifacts from the rest, preserving order.

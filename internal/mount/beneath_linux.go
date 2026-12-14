@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -50,6 +51,16 @@ func (b Beneath) Mount(source, target string, opts Opts) error {
 	if target, err = Local(target); err != nil {
 		return err
 	}
+	layers := make([]string, len(opts.Layers))
+	for i, layer := range opts.Layers {
+		if layers[i], err = Local(layer); err != nil {
+			return err
+		}
+	}
+	opts.Layers = layers
+	if len(layers) > 0 && !opts.Writable {
+		return errors.New("layers need a writable mount")
+	}
 	if opts.UpperOnDisk && b.IDMap != nil {
 		// The upper would be written with host ids the sidecar, reading the
 		// workspace through its own ID-mapped volume, cannot map back.
@@ -57,8 +68,8 @@ func (b Beneath) Mount(source, target string, opts Opts) error {
 	}
 	if n, err := countMountsUnder(root.Path()); err != nil {
 		return err
-	} else if n >= MaxMounts {
-		return fmt.Errorf("workspace already holds %d mounts (limit %d)", n, MaxMounts)
+	} else if n+len(layers) >= MaxMounts {
+		return fmt.Errorf("workspace already holds %d mounts and %d more were asked for (limit %d)", n, len(layers), MaxMounts)
 	}
 	t, err := root.MkdirAll(target, 0o755)
 	if err != nil {
@@ -108,6 +119,7 @@ func mountOverlay(root *Root, source, target string, t *os.File, opts Opts, idma
 		if err != nil {
 			deadline := time.Now().Add(unmountBudget)
 			_ = unmountTop(root, scratch, deadline)
+			_ = unmountLayers(root, target, deadline)
 			_ = unmountTop(root, lower, deadline)
 			_ = root.RemoveAll(scratch)
 			if !opts.SourceDir {
@@ -137,6 +149,12 @@ func mountOverlay(root *Root, source, target string, t *os.File, opts Opts, idma
 		}
 	}
 
+	for i, layer := range opts.Layers {
+		if err := mountImage(root, layer, LayerDir(target, i), idmap); err != nil {
+			return fmt.Errorf("layer %d: %w", i, err)
+		}
+	}
+
 	s, err := root.MkdirAll(scratch, 0o755)
 	if err != nil {
 		return err
@@ -158,6 +176,24 @@ func mountOverlay(root *Root, source, target string, t *os.File, opts Opts, idma
 		return err
 	}
 	defer l.Close()
+	// overlayfs reads lowerdir left to right, top first: the newest layer,
+	// then older ones, then the source at the bottom.
+	layers := make([]*os.File, 0, len(opts.Layers))
+	defer func() {
+		for _, d := range layers {
+			d.Close()
+		}
+	}()
+	lowers := make([]string, 0, len(opts.Layers)+1)
+	for i := range opts.Layers {
+		d, err := root.OpenDir(LayerDir(target, i))
+		if err != nil {
+			return err
+		}
+		layers = append(layers, d)
+		lowers = append(lowers, ProcPath(d))
+	}
+	lowers = append(lowers, ProcPath(l))
 	s, err = root.OpenDir(scratch)
 	if err != nil {
 		return err
@@ -187,7 +223,47 @@ func mountOverlay(root *Root, source, target string, t *os.File, opts Opts, idma
 			return fmt.Errorf("chown %s: %w", d.Name(), err)
 		}
 	}
-	return Overlay(ProcPath(l), ProcPath(upper), ProcPath(work), ProcPath(t))
+	return Overlay(strings.Join(lowers, ":"), ProcPath(upper), ProcPath(work), ProcPath(t))
+}
+
+// mountImage loop-mounts the image at source read-only on a new directory at
+// dir.
+func mountImage(root *Root, source, dir string, idmap *IDMap) error {
+	d, err := root.MkdirAll(dir, 0o755)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	img, err := root.OpenFile(source)
+	if err != nil {
+		return fmt.Errorf("open image: %w", err)
+	}
+	defer img.Close()
+	return Image(img, d, idmap)
+}
+
+// unmountLayers takes down every layer mounted under target and removes their
+// directories. The layer count is read from the mount table, not from a
+// request, so a cleanup after a restart finds them all.
+func unmountLayers(root *Root, target string, deadline time.Time) error {
+	info, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return fmt.Errorf("read mountinfo: %w", err)
+	}
+	dir := LayersDir(target)
+	for _, m := range slices.Backward(MountsUnder(string(info), filepath.Join(root.Path(), dir))) {
+		rel, err := filepath.Rel(root.Path(), m)
+		if err != nil {
+			return err
+		}
+		if err := unmountTop(root, rel, deadline); err != nil {
+			return err
+		}
+	}
+	if err := root.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove %s: %w", dir, err)
+	}
+	return nil
 }
 
 // Unmount tears down a mount at target and the scratch and lower beside it,
@@ -213,13 +289,21 @@ func (b Beneath) Unmount(target string) error {
 			return err
 		}
 	}
-	for _, p := range []string{ScratchDir(target), LowerDir(target)} {
-		if err := unmountTop(root, p, deadline); err != nil {
-			return err
-		}
-		if err := root.RemoveAll(p); err != nil {
-			return fmt.Errorf("remove %s: %w", p, err)
-		}
+	if err := unmountAndRemove(root, ScratchDir(target), deadline); err != nil {
+		return err
+	}
+	if err := unmountLayers(root, target, deadline); err != nil {
+		return err
+	}
+	return unmountAndRemove(root, LowerDir(target), deadline)
+}
+
+func unmountAndRemove(root *Root, rel string, deadline time.Time) error {
+	if err := unmountTop(root, rel, deadline); err != nil {
+		return err
+	}
+	if err := root.RemoveAll(rel); err != nil {
+		return fmt.Errorf("remove %s: %w", rel, err)
 	}
 	return nil
 }

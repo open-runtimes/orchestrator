@@ -47,6 +47,13 @@ type TargetRequest struct {
 	Target string `json:"target"`
 }
 
+// SnapshotRequest asks for the upper layer of the writable mount at Target to
+// be written to Out as an erofs image, both relative to the workspace.
+type SnapshotRequest struct {
+	Target string `json:"target"`
+	Out    string `json:"out"`
+}
+
 // MountedResponse answers /v1/mounted.
 type MountedResponse struct {
 	Mounted bool `json:"mounted"`
@@ -78,6 +85,12 @@ func (c *Client) Mount(source, target string, opts mount.Opts) error {
 // Unmount implements the sidecar's Mounter.
 func (c *Client) Unmount(target string) error {
 	return c.call("/v1/unmount", TargetRequest{Target: target}, nil)
+}
+
+// Snapshot implements the sidecar's Mounter. The agent reads the upper from
+// the host, where overlayfs's own markers (trusted.* xattrs) are visible.
+func (c *Client) Snapshot(target, out string) error {
+	return c.call("/v1/snapshot", SnapshotRequest{Target: target, Out: out}, nil)
 }
 
 // IsMounted implements the sidecar's Mounter.

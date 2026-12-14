@@ -253,6 +253,9 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/unmount", serve(a, func(b mount.Beneath, req mountagent.TargetRequest) (any, error) {
 		return struct{}{}, b.Unmount(req.Target)
 	}))
+	mux.HandleFunc("POST /v1/snapshot", serve(a, func(b mount.Beneath, req mountagent.SnapshotRequest) (any, error) {
+		return struct{}{}, b.Snapshot(req.Target, req.Out)
+	}))
 	mux.HandleFunc("POST /v1/mounted", serve(a, func(b mount.Beneath, req mountagent.TargetRequest) (any, error) {
 		mounted, err := b.IsMounted(req.Target)
 		return mountagent.MountedResponse{Mounted: mounted}, err
