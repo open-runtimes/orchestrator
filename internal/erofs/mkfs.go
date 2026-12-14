@@ -466,18 +466,11 @@ func (fsys *Writer) CopyFrom(src fs.FS, opts ...CopyOpt) error {
 					be = &builder.Entry{}
 				}
 			}
-			if fsys.compression != nil {
-				// Compression consumes data during Close. Defer opening until
-				// then rather than holding every file in a large tree open at
-				// once; overwritten merge entries are never opened at all.
-				be.Data = &lazyFileReader{fsys: src, path: fpath}
-			} else {
-				f, err := src.Open(fpath)
-				if err != nil {
-					return fmt.Errorf("open %s: %w", fpath, err)
-				}
-				be.Data = f.(io.Reader)
-			}
+			// Data is consumed during Close. Defer opening until then rather
+			// than holding every file in a large tree open at once, which
+			// runs out of descriptors; overwritten merge entries are never
+			// opened at all.
+			be.Data = &lazyFileReader{fsys: src, path: fpath}
 			return fsys.add(p, &entryFileInfo{info: info, sys: be})
 		}
 
@@ -919,14 +912,24 @@ type lazyFileReader struct {
 }
 
 func (r *lazyFileReader) Read(p []byte) (int, error) {
+	file, err := r.open()
+	if err != nil {
+		return 0, err
+	}
+	return file.Read(p)
+}
+
+// open opens the file on first use and returns it, so a caller can reach
+// the underlying *os.File for copy_file_range.
+func (r *lazyFileReader) open() (fs.File, error) {
 	if r.file == nil {
 		file, err := r.fsys.Open(r.path)
 		if err != nil {
-			return 0, fmt.Errorf("open %s: %w", r.path, err)
+			return nil, fmt.Errorf("open %s: %w", r.path, err)
 		}
 		r.file = file
 	}
-	return r.file.Read(p)
+	return r.file, nil
 }
 
 func (r *lazyFileReader) Close() error {
@@ -1129,7 +1132,11 @@ func (fsys *Writer) add(p string, info fs.FileInfo) error {
 			f := &File{fs: fsys, entry: fe}
 			f.dataStartOff = fsys.dataOff
 			fe.dataStartOff = fsys.dataOff
-			if _, err := f.ReadFrom(be.Data); err != nil {
+			_, err := f.ReadFrom(be.Data)
+			if closer, ok := be.Data.(io.Closer); ok {
+				_ = closer.Close()
+			}
+			if err != nil {
 				return err
 			}
 			if err := f.Close(); err != nil {
