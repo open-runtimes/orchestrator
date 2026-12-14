@@ -380,3 +380,49 @@ func TestPushLayer_LeavesRoomForSiblingMounts(t *testing.T) {
 		t.Fatal("no manifest may be published past the shared limit")
 	}
 }
+
+// A layered sibling's own stack counts too: its restored layers, and the one
+// its session may add.
+func TestPushLayer_CountsASiblingsLayers(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	store := newObjectStore(t)
+	r, _ := layeredRunner(t, ws)
+	m := &artifact.Mount{ID: "tree", Out: "work", Writable: true, Sync: store.url + "/ws/"}
+	sibling := &artifact.Mount{ID: "other", Out: "other", Writable: true, Sync: store.url + "/other/"}
+	r.mounted = []string{"work", "other"}
+	r.sync.mounts = []*artifact.Mount{m, sibling}
+
+	shas := func(n, seed int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = hexSHA([]byte{byte(seed), byte(i)})
+		}
+		return out
+	}
+	// 64 = 3 + 30 (this mount, after the push) + 3 + 27 + 1 (the sibling).
+	// One more layer on either side would not fit.
+	for _, tc := range []struct {
+		mount  *artifact.Mount
+		layers []string
+	}{{m, shas(30, 1)}, {sibling, shas(27, 2)}} {
+		if err := os.MkdirAll(filepath.Join(ws, layersDir(tc.mount)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.writeManifest(restoredManifest(tc.mount), layerManifest{Layers: tc.layers}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upper := mount.UpperDir(filepath.Join(ws, "work"))
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(upper, "a.txt"), "x")
+
+	if err := r.pushDelta(t.Context(), m); err == nil || !strings.Contains(err.Error(), "leave room") {
+		t.Fatalf("push past the shared limit: %v", err)
+	}
+	if store.writes("/ws/manifest.json") != 0 {
+		t.Fatal("no manifest may be published past the shared limit")
+	}
+}

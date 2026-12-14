@@ -182,9 +182,8 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 		return fmt.Errorf("push layer: %w", err)
 	}
 	// The workspace's other mounts share its mount limit, so a manifest that
-	// fits alone may not fit beside them. Count each at a writable mount's
-	// three entries, the most one takes.
-	if room := maxLayers - 3*(len(r.mounted)-1); len(r.mounted) > 1 && len(next.Layers) > room {
+	// fits alone may not fit beside them.
+	if room := maxLayers - r.siblingEntries(m); len(next.Layers) > room {
 		return fmt.Errorf("push layer: manifest would name %d layers, more than the %d this workspace's mounts leave room for",
 			len(next.Layers), room)
 	}
@@ -208,6 +207,29 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 		r.recordPush(m.ID, current)
 	}
 	return nil
+}
+
+// siblingEntries is how many mount-table entries the workspace's other mounts
+// will take on the next resume: a writable mount's three, the most one takes,
+// and for a layered one the layers it restored plus the one its session may
+// add. A sibling whose record cannot be read counts as full, so the push errs
+// toward refusing rather than publishing what cannot be mounted.
+func (r *Runner) siblingEntries(m *artifact.Mount) int {
+	entries := 3 * max(len(r.mounted)-1, 0)
+	r.sync.mu.Lock()
+	synced := slices.Clone(r.sync.mounts)
+	r.sync.mu.Unlock()
+	for _, other := range synced {
+		if other.ID == m.ID || !layered(other) {
+			continue
+		}
+		restored, err := r.readManifest(restoredManifest(other))
+		if err != nil {
+			return maxLayers
+		}
+		entries += len(restored.Layers) + 1
+	}
+	return entries
 }
 
 // removeLayers deletes a layered mount's restored images once nothing has
