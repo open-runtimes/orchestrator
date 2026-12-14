@@ -313,7 +313,7 @@ Set `writable: true` to give the worker a writable copy-on-write view: the read-
 ```
 
 **Options:**
-- `in` - Tar archive, squashfs image, or erofs image to mount (required)
+- `in` - Tar archive, squashfs image, or erofs image to mount (required, unless `writable`: a writable mount with no `in` starts as an empty tree)
 - `out` - Mount point directory in the workspace (required)
 - `writable` - Overlay a writable layer on the image (optional, default read-only)
 - `size` - Cap the writable overlay in MiB (optional, writable only; 0/omitted = kernel default of half of RAM)

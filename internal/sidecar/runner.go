@@ -480,28 +480,34 @@ func (r *Runner) adoptExistingMounts(mounts []*artifact.Mount) (bool, error) {
 // aborts the job — the worker must not start without its inputs.
 func (r *Runner) establishMounts(ctx context.Context, mounts []*artifact.Mount) error {
 	for _, m := range mounts {
-		image := filepath.Join(r.sharedVolumePath, m.In)
 		target := filepath.Clean(m.Out)
-
 		start := time.Now()
-		err := r.waitForPath(ctx, image)
-		if err == nil {
-			err = r.inWorkspace(func(ws *os.Root) error { return ws.MkdirAll(target, 0o755) })
-		}
-
-		format, compression := "", ""
-		if err == nil {
-			format, compression, err = artifact.ClassifyFile(image)
-		}
 
 		// The Mounter speaks workspace-relative paths, whoever performs the
 		// mount (this container, or the node agent).
+		var err error
+		format, compression := "", ""
 		source := filepath.Clean(m.In)
 		sourceDir := false
-		if err == nil && format == "tar" {
+		if m.In == "" {
+			// No source: the overlay rests on an empty directory lower.
 			source = mount.LowerDir(target)
-			err = r.extractTarMountLower(ctx, m, source)
+			err = r.emptyMountLower(source)
 			sourceDir = err == nil
+		} else {
+			image := filepath.Join(r.sharedVolumePath, m.In)
+			err = r.waitForPath(ctx, image)
+			if err == nil {
+				err = r.inWorkspace(func(ws *os.Root) error { return ws.MkdirAll(target, 0o755) })
+			}
+			if err == nil {
+				format, compression, err = artifact.ClassifyFile(image)
+			}
+			if err == nil && format == "tar" {
+				source = mount.LowerDir(target)
+				err = r.extractTarMountLower(ctx, m, source)
+				sourceDir = err == nil
+			}
 		}
 		if err == nil {
 			err = r.mounter.Mount(source, target, mount.Opts{
@@ -554,6 +560,24 @@ func (r *Runner) extractTarMountLower(ctx context.Context, m *artifact.Mount, lo
 				_ = ws.RemoveAll(lowerRel)
 				return fmt.Errorf("make tar lower writable: %w", err)
 			}
+		}
+		return nil
+	})
+}
+
+// emptyMountLower makes the empty directory a sourceless writable mount's
+// overlay rests on, open to the workload uid like an extracted tar lower.
+func (r *Runner) emptyMountLower(lowerRel string) error {
+	return r.inWorkspace(func(ws *os.Root) error {
+		if err := ws.RemoveAll(lowerRel); err != nil {
+			return fmt.Errorf("remove stale lower directory: %w", err)
+		}
+		if err := ws.MkdirAll(lowerRel, 0o755); err != nil {
+			return fmt.Errorf("create empty lower directory: %w", err)
+		}
+		if err := artifact.MakeWritable(ws, lowerRel); err != nil {
+			_ = ws.RemoveAll(lowerRel)
+			return fmt.Errorf("make empty lower writable: %w", err)
 		}
 		return nil
 	})

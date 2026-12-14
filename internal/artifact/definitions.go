@@ -126,7 +126,14 @@ func Validate(i int, a Artifact) error {
 		}
 		return apperrors.Validation(field+".symlinkPolicy", "symlinkPolicy must be \"preserve\" or \"contained\"")
 	case *Mount:
-		if err := firstErr(requiredPath(field, "in", "image path", a.In), requiredPath(field, "out", "mount dir", a.Out)); err != nil {
+		// A writable mount may start from nothing: its overlay then rests on an
+		// empty lower, and everything in it is the workload's own writes.
+		if a.In != "" || !a.Writable {
+			if err := requiredPath(field, "in", "image path", a.In); err != nil {
+				return err
+			}
+		}
+		if err := requiredPath(field, "out", "mount dir", a.Out); err != nil {
 			return err
 		}
 		return validateMountOptions(field, a)

@@ -354,6 +354,16 @@ func TestValidate_Mount(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "writable with no in: an empty lower",
+			art:     &Mount{ID: "m1", Out: "mnt/data", Writable: true},
+			wantErr: false,
+		},
+		{
+			name:    "writable with an invalid in",
+			art:     &Mount{ID: "m1", In: "../data.sqfs", Out: "mnt/data", Writable: true},
+			wantErr: true,
+		},
+		{
 			name:    "missing out (dir)",
 			art:     &Mount{ID: "m1", In: "data.sqfs"},
 			wantErr: true,
