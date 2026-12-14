@@ -436,6 +436,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "agentPrewarm": {
+          "type": "boolean",
+          "description": "Start the agent in every warm pod before its claim; needs a sandbox agent with open-runtimes/sandbox#19."
+        },
         "autoscaling": {
           "$ref": "#/$defs/autoscaling"
         },

@@ -9,6 +9,7 @@ import (
 	"orchestrator/internal/pool"
 	"orchestrator/internal/sandbox"
 	"orchestrator/internal/warm"
+	"orchestrator/internal/workload"
 	"strconv"
 	"time"
 
@@ -47,7 +48,12 @@ type Config struct {
 	// copied out of this image into every warm pod's workspace, which is what
 	// lets a pool run an ordinary runtime image.
 	AgentImage string
-	Pools      []pool.Pool // configured sandbox pools (set by the caller from SANDBOX_POOLS_JSON)
+	// AgentPrewarm starts the agent in every warm pod before its claim, so it
+	// lists the image while the pod waits rather than while a create does.
+	// It needs an agent that reads the claim itself (open-runtimes/sandbox#19):
+	// an older one would never read it, and every claim would time out.
+	AgentPrewarm bool
+	Pools        []pool.Pool // configured sandbox pools (set by the caller from SANDBOX_POOLS_JSON)
 
 	Kubeconfig             string
 	Context                string // kubeconfig context to pin; empty uses current-context
@@ -138,6 +144,7 @@ func LoadConfigFromEnv() (Config, error) {
 		MountAgentPort:         config.GetIntEnv("KUBE_MOUNT_AGENT_PORT", 0),
 
 		AgentImage:    config.GetEnv("SANDBOX_AGENT_IMAGE", sandbox.AgentImage),
+		AgentPrewarm:  config.GetBoolEnv("SANDBOX_AGENT_PREWARM", false),
 		SandboxDomain: config.GetEnv("SANDBOX_DOMAIN", defaultSandboxDomain),
 		Scheme:        config.GetEnv("SANDBOX_SCHEME", "http"),
 		PreviewDomain: config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""),
@@ -244,6 +251,11 @@ func (c *Config) warmConfig() warm.Config {
 			// keeps its image's user, and that user's own HOME.
 			if !isolated(p) {
 				env["HOME"] = homePath
+			}
+			// Only where the agent is what a claim runs: a pool with its own
+			// command would be prewarmed for nothing.
+			if c.AgentPrewarm && p.Command == "" {
+				env[workload.EnvShimPrewarm] = agentPath
 			}
 			return env
 		},

@@ -99,6 +99,12 @@ func run(workspace string) error {
 	if err := handOver(fifoPath); err != nil {
 		return err
 	}
+	if prewarm := os.Getenv(workload.EnvShimPrewarm); prewarm != "" {
+		err := execPrewarm(prewarm, fifoPath)
+		// Still here: the program could not be started, so the shim waits in
+		// its place and the claim runs as it always has.
+		slog.Warn("Prewarm not started, waiting for activation instead", "path", prewarm, "error", err)
+	}
 	slog.Info("Warm and waiting for activation", "fifo", fifoPath)
 
 	// Opening the FIFO read-only blocks until the sidecar opens the write
@@ -134,6 +140,17 @@ func run(workspace string) error {
 	// Exec replaces this process: the workload becomes PID 1 and its exit is
 	// the container's exit.
 	return syscall.Exec(shell, []string{"sh", "-c", payload.Command}, env)
+}
+
+// execPrewarm replaces the shim with the prewarm program, which takes over
+// the FIFO. It returns only if the exec failed.
+func execPrewarm(path, fifoPath string) error {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, workload.EnvShimFIFOOwner+"=") || strings.HasPrefix(kv, workload.EnvShimPrewarm+"=")
+	})
+	env = append(env, workload.EnvShimFIFO+"="+fifoPath)
+	slog.Info("Prewarming", "path", path)
+	return syscall.Exec(path, []string{path}, env)
 }
 
 // handOver lets the sidecar open the FIFO's write end when the workload keeps

@@ -387,6 +387,10 @@ sandbox:
     minReplicas: 2
     maxReplicas: 5
     targetCPUUtilizationPercentage: 80
+  # Start the agent in every warm pod before its claim, so it lists the image
+  # while the pod waits rather than during a create. Needs an images.sandboxAgent
+  # with open-runtimes/sandbox#19: an older agent never reads its claim.
+  agentPrewarm: false
   # Gates claimed-sandbox lifecycle (including idle expiry) to one replica.
   leaderElection:
     enabled: false

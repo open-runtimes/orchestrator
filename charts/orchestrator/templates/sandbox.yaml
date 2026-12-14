@@ -110,6 +110,8 @@ spec:
 {{- end }}
 - name: SANDBOX_AGENT_IMAGE
   value: {{ include "orchestrator.image" (dict "root" . "image" .Values.images.sandboxAgent) | quote }}
+- name: SANDBOX_AGENT_PREWARM
+  value: {{ .Values.sandbox.agentPrewarm | quote }}
 - name: WORKLOAD_SIDECAR_IMAGE
   value: {{ include "orchestrator.image" (dict "root" . "image" .Values.images.workloadSidecar) | quote }}
 - name: POOL_SHIM_IMAGE

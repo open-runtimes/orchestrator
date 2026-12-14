@@ -40,6 +40,12 @@ const (
 	// root: the FIFO is 0600, and the sidecar opening its write end runs as
 	// that uid. Unset when both run as the same user.
 	EnvShimFIFOOwner = "POOL_SHIM_FIFO_OWNER"
+	// EnvShimPrewarm names a program the shim execs at once, before any
+	// claim, to do its start-up work while the pod waits. That program then
+	// reads the claim from the FIFO, named to it in EnvShimFIFO, in the
+	// shim's place: it runs the payload, or execs it as the shim would.
+	EnvShimPrewarm = "POOL_SHIM_PREWARM"
+	EnvShimFIFO    = "POOL_SHIM_FIFO"
 
 	// HeaderPort names which of the claim's ports a request is for. Set by the
 	// sandbox proxy from the request's hostname and NEVER trusted from a client
