@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"orchestrator/internal/artifact"
@@ -68,6 +69,14 @@ func WithSigner(s artifact.Signer) Option {
 	return func(r *Runner) { r.signer = s }
 }
 
+// WithArtifactDir resolves artifact paths in a directory of the workspace
+// rather than at its root: every path an artifact reads or writes, and the
+// image a mount mounts. A mount's target stays relative to the root, so a
+// mount can be that directory itself.
+func WithArtifactDir(dir string) Option {
+	return func(r *Runner) { r.artifactDir = filepath.Clean(dir) }
+}
+
 // Runner orchestrates the sidecar flow.
 // The sidecar handles artifact processing (downloads, uploads, archives, etc.)
 // and reports results to the orchestrator, which dispatches the corresponding events.
@@ -76,6 +85,7 @@ func WithSigner(s artifact.Signer) Option {
 type Runner struct {
 	jobID            string
 	sharedVolumePath string
+	artifactDir      string // workspace-relative directory artifact paths resolve in; "" is the root
 	timeoutSeconds   int
 	waitFn           SignalFunc
 	mounter          Mounter
@@ -487,15 +497,16 @@ func (r *Runner) establishMounts(ctx context.Context, mounts []*artifact.Mount) 
 		// mount (this container, or the node agent).
 		var err error
 		format, compression := "", ""
-		source := filepath.Clean(m.In)
+		source := r.artifactPath(m.In)
 		sourceDir := false
 		if m.In == "" {
-			// No source: the overlay rests on an empty directory lower.
+			// No source: the overlay rests on what the target already
+			// holds, which artifacts may have written there.
 			source = mount.LowerDir(target)
-			err = r.emptyMountLower(source)
+			err = r.targetMountLower(target, source)
 			sourceDir = err == nil
 		} else {
-			image := filepath.Join(r.sharedVolumePath, m.In)
+			image := filepath.Join(r.sharedVolumePath, source)
 			err = r.waitForPath(ctx, image)
 			if err == nil {
 				err = r.inWorkspace(func(ws *os.Root) error { return ws.MkdirAll(target, 0o755) })
@@ -518,7 +529,11 @@ func (r *Runner) establishMounts(ctx context.Context, mounts []*artifact.Mount) 
 				UpperOnDisk: m.Sync != "",
 				Layers:      r.layers[m.ID],
 			})
-			if err != nil && sourceDir {
+			switch {
+			case err != nil && m.In == "":
+				// The lower holds the target's own files: give them back.
+				_ = r.inWorkspace(func(ws *os.Root) error { return returnLower(ws, target, source) })
+			case err != nil && sourceDir:
 				_ = r.inWorkspace(func(ws *os.Root) error { return ws.RemoveAll(source) })
 			}
 		}
@@ -548,7 +563,7 @@ func (r *Runner) extractTarMountLower(ctx context.Context, m *artifact.Mount, lo
 			return fmt.Errorf("create tar lower directory: %w", err)
 		}
 
-		result := (&artifact.Unarchive{In: m.In, Out: lowerRel}).Apply(ctx, ws)
+		result := (&artifact.Unarchive{In: r.artifactPath(m.In), Out: lowerRel}).Apply(ctx, ws)
 		if result.Error != nil {
 			_ = ws.RemoveAll(lowerRel)
 			return result.Error
@@ -565,22 +580,56 @@ func (r *Runner) extractTarMountLower(ctx context.Context, m *artifact.Mount, lo
 	})
 }
 
-// emptyMountLower makes the empty directory a sourceless writable mount's
-// overlay rests on, open to the workload uid like an extracted tar lower.
-func (r *Runner) emptyMountLower(lowerRel string) error {
+// targetMountLower makes a sourceless writable mount's lower out of what
+// its target already holds, so an artifact written into the target before the
+// mount is under the overlay rather than hidden by it. Each entry moves into
+// the lower directory, which lives inside the target like a tar lower, and
+// the tree is opened to the workload uid like one.
+func (r *Runner) targetMountLower(targetRel, lowerRel string) error {
 	return r.inWorkspace(func(ws *os.Root) error {
 		if err := ws.RemoveAll(lowerRel); err != nil {
 			return fmt.Errorf("remove stale lower directory: %w", err)
 		}
-		if err := ws.MkdirAll(lowerRel, 0o755); err != nil {
-			return fmt.Errorf("create empty lower directory: %w", err)
+		if err := ws.MkdirAll(targetRel, 0o755); err != nil {
+			return fmt.Errorf("create mount target: %w", err)
+		}
+		entries, err := fs.ReadDir(ws.FS(), filepath.ToSlash(targetRel))
+		if err != nil {
+			return fmt.Errorf("read mount target: %w", err)
+		}
+		if err := ws.Mkdir(lowerRel, 0o755); err != nil {
+			return fmt.Errorf("create lower directory: %w", err)
+		}
+		lowerName := filepath.Base(lowerRel)
+		layersName := filepath.Base(mount.LayersDir(targetRel))
+		for _, e := range entries {
+			if e.Name() == lowerName || e.Name() == layersName {
+				continue
+			}
+			if err := ws.Rename(filepath.Join(targetRel, e.Name()), filepath.Join(lowerRel, e.Name())); err != nil {
+				return errors.Join(fmt.Errorf("move %s into lower directory: %w", e.Name(), err), returnLower(ws, targetRel, lowerRel))
+			}
 		}
 		if err := artifact.MakeWritable(ws, lowerRel); err != nil {
-			_ = ws.RemoveAll(lowerRel)
-			return fmt.Errorf("make empty lower writable: %w", err)
+			return errors.Join(fmt.Errorf("make lower writable: %w", err), returnLower(ws, targetRel, lowerRel))
 		}
 		return nil
 	})
+}
+
+// returnLower undoes targetMountLower: what it moved into the lower goes back
+// to the target, so a failed mount leaves the target's files where they were.
+func returnLower(ws *os.Root, targetRel, lowerRel string) error {
+	entries, err := fs.ReadDir(ws.FS(), filepath.ToSlash(lowerRel))
+	if err != nil {
+		return fmt.Errorf("read lower directory: %w", err)
+	}
+	for _, e := range entries {
+		if err := ws.Rename(filepath.Join(lowerRel, e.Name()), filepath.Join(targetRel, e.Name())); err != nil {
+			return fmt.Errorf("return %s to the mount target: %w", e.Name(), err)
+		}
+	}
+	return ws.Remove(lowerRel)
 }
 
 // inWorkspace runs fn against the workspace opened as a root, so the sidecar's
@@ -593,6 +642,15 @@ func (r *Runner) inWorkspace(fn func(ws *os.Root) error) error {
 	}
 	defer ws.Close()
 	return fn(ws)
+}
+
+// artifactPath is an artifact's workspace-relative path as the workspace root
+// sees it.
+func (r *Runner) artifactPath(p string) string {
+	if r.artifactDir == "" {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(r.artifactDir, p)
 }
 
 // unmountAll tears down mounts in reverse order. Retain failed cleanup so a
@@ -620,7 +678,21 @@ type signable interface {
 // artifacts, it waits for files to appear before processing.
 
 func (r *Runner) processArtifacts(ctx context.Context, artifacts []artifact.Artifact, waitForFiles bool) error {
-	ws, err := artifact.OpenWorkspace(r.sharedVolumePath)
+	return r.processArtifactsIn(ctx, r.artifactDir, artifacts, waitForFiles)
+}
+
+// processArtifactsIn processes artifacts with their paths resolved in dir, a
+// workspace-relative directory: the caller's artifact directory, or "" for
+// the files the sidecar keeps for itself at the workspace root.
+func (r *Runner) processArtifactsIn(ctx context.Context, dir string, artifacts []artifact.Artifact, waitForFiles bool) error {
+	root := r.sharedVolumePath
+	if dir != "" {
+		if err := r.inWorkspace(func(ws *os.Root) error { return ws.MkdirAll(dir, 0o755) }); err != nil {
+			return fmt.Errorf("create artifact directory: %w", err)
+		}
+		root = filepath.Join(root, dir)
+	}
+	ws, err := artifact.OpenWorkspace(root)
 	if err != nil {
 		return err
 	}
@@ -633,7 +705,7 @@ func (r *Runner) processArtifacts(ctx context.Context, artifacts []artifact.Arti
 		}
 		if waitForFiles {
 			if srcPath := artifact.SourceFile(a); srcPath != "" {
-				fullPath := filepath.Join(r.sharedVolumePath, srcPath)
+				fullPath := filepath.Join(root, srcPath)
 				// In Run() the parent ctx carries the job timeout, so the
 				// actual window is min(remaining job time, grace) — report the
 				// measured wait, not the configured grace.

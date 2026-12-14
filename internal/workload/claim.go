@@ -57,16 +57,25 @@ const (
 
 // ClaimRequest is what a pool backend POSTs to claim the pod.
 type ClaimRequest struct {
-	ClaimID                   string            `json:"activationId"` // stable wire key for rolling sidecar compatibility
-	Command                   string            `json:"command"`
-	Environment               map[string]string `json:"environment,omitempty"`
-	Artifacts                 artifact.Set      `json:"artifacts,omitempty"`
-	Port                      int               `json:"port"` // the container port the claim serves — the proxy target + readiness subject
-	Concurrency               int               `json:"concurrency,omitempty"`
-	ReadinessPath             string            `json:"readinessPath,omitempty"`
-	ReadinessPeriodMillis     int               `json:"readinessPeriodMillis,omitempty"`
-	ReadinessTimeoutMillis    int               `json:"readinessTimeoutMillis,omitempty"`
-	ReadinessFailureThreshold int               `json:"readinessFailureThreshold,omitempty"`
+	ClaimID     string            `json:"activationId"` // stable wire key for rolling sidecar compatibility
+	Command     string            `json:"command"`
+	Environment map[string]string `json:"environment,omitempty"`
+	// WorkDir is where the command starts, as the workload container sees
+	// it. Empty is the workspace as the sidecar sees it, which is the same
+	// path unless the workload mounts the volume elsewhere.
+	WorkDir string `json:"workDir,omitempty"`
+	// ArtifactDir is the directory of the workspace, relative to it, that
+	// the claim's artifact paths resolve in; empty is the workspace itself.
+	// A mount's out stays relative to the workspace, so a mount can be this
+	// directory.
+	ArtifactDir               string       `json:"artifactDir,omitempty"`
+	Artifacts                 artifact.Set `json:"artifacts,omitempty"`
+	Port                      int          `json:"port"` // the container port the claim serves — the proxy target + readiness subject
+	Concurrency               int          `json:"concurrency,omitempty"`
+	ReadinessPath             string       `json:"readinessPath,omitempty"`
+	ReadinessPeriodMillis     int          `json:"readinessPeriodMillis,omitempty"`
+	ReadinessTimeoutMillis    int          `json:"readinessTimeoutMillis,omitempty"`
+	ReadinessFailureThreshold int          `json:"readinessFailureThreshold,omitempty"`
 	// Ports are additional ports the workload serves, reachable via HeaderPort.
 	// Only Port is probed for readiness: a secondary port may come up late (a
 	// dev server started from an exec) without ever failing the sandbox.

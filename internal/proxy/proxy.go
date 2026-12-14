@@ -286,8 +286,9 @@ func (p *Proxy) Start(ctx context.Context) error {
 // newRunner builds the artifact runner for a phase of this workload's life. The
 // S3 grants are the sidecar's, never the workload's — which is the reason a
 // snapshot upload belongs here rather than in a command the workload runs.
-func (p *Proxy) newRunner(id, workspace string, timeoutSeconds int, grants artifact.Grants) *sidecar.Runner {
+func (p *Proxy) newRunner(id, workspace string, timeoutSeconds int, grants artifact.Grants, extra ...sidecar.Option) *sidecar.Runner {
 	opts := []sidecar.Option{sidecar.WithSigner(&artifact.GrantSigner{Endpoint: p.cfg.PresignEndpoint, Grants: grants})}
+	opts = append(opts, extra...)
 	if p.mounter != nil {
 		opts = append(opts, sidecar.WithMounter(p.mounter))
 	}

@@ -24,6 +24,8 @@ import (
 	"orchestrator/internal/sandbox"
 	"orchestrator/internal/warm"
 	"orchestrator/internal/workload"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -227,10 +229,19 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 			env = map[string]string{}
 		}
 		env[workload.EnvPersistEndpoint] = workload.PersistEndpoint()
+		if exclude := persistExclude(volumeIn(p), req.Artifacts); len(exclude) > 0 {
+			// Added to what the caller excludes, never in place of it.
+			if own := env[workload.EnvPersistExclude]; own != "" {
+				exclude = append([]string{own}, exclude...)
+			}
+			env[workload.EnvPersistExclude] = strings.Join(exclude, ",")
+		}
 	}
 	return &workload.ClaimRequest{
 		ClaimID:     req.ID,
-		Command:     cmp.Or(req.Command, p.Command, agentPath),
+		Command:     cmp.Or(req.Command, p.Command, agentIn(p)),
+		WorkDir:     workspaceIn(p),
+		ArtifactDir: artifactDir(p),
 		Environment: env,
 		Persist:     req.Persist,
 		Artifacts:   req.Artifacts,
@@ -241,6 +252,22 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 		AnyPort:        true,
 		TimeoutSeconds: req.TimeoutSeconds,
 	}
+}
+
+// persistExclude is what the claim's mounts occupy, relative to the root the
+// agent captures. The sidecar makes all of it again when it mounts, and a
+// synced mount saves its tree itself, so the agent capturing it too would
+// only make every save and restore carry the mount's whole tree.
+func persistExclude(volume string, artifacts []artifact.Artifact) []string {
+	var out []string
+	for _, a := range artifacts {
+		if m, ok := a.(*artifact.Mount); ok {
+			for _, p := range m.Footprint() {
+				out = append(out, strings.TrimPrefix(path.Join(volume, p), "/"))
+			}
+		}
+	}
+	return out
 }
 
 // awaitServing waits for the sandbox's sidecar to report the workload serving,

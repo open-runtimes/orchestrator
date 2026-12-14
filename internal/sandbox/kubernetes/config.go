@@ -29,6 +29,13 @@ const (
 	// agentPath is where the agent-install container drops the sandbox agent,
 	// and therefore the default command a sandbox execs (pkg/sandbox).
 	agentPath = workspacePath + "/" + sandbox.AgentName
+	// volumePath is where a linked sandbox's workload sees its volume, and
+	// workspaceTarget the directory in it its workspace links to: a mount
+	// the sidecar makes there shows through at the workspace, which a mount
+	// on the volume's root would not under gVisor.
+	volumePath      = "/sandbox"
+	workspaceDir    = "workspace"
+	workspaceTarget = volumePath + "/" + workspaceDir
 	// homePath is HOME for the workload: writable, and outside the workspace
 	// so caches and dotfiles do not land among the user's files.
 	homePath = "/tmp"
@@ -244,6 +251,9 @@ func (c *Config) warmConfig() warm.Config {
 				"SANDBOX_PORT":      strconv.Itoa(p.Port),
 				"SANDBOX_WORKSPACE": workspacePath,
 			}
+			if linked(p) {
+				env["SANDBOX_WORKSPACE_TARGET"] = workspaceTarget
+			}
 			// A hardened workload runs as a uid the image has no passwd entry
 			// for, so HOME falls back to / on a read-only root and every tool
 			// that keeps state there (npm's cache, bun's installer, git config)
@@ -255,7 +265,7 @@ func (c *Config) warmConfig() warm.Config {
 			// Only where the agent is what a claim runs: a pool with its own
 			// command would be prewarmed for nothing.
 			if c.AgentPrewarm && p.Command == "" {
-				env[workload.EnvShimPrewarm] = agentPath
+				env[workload.EnvShimPrewarm] = agentIn(p)
 			}
 			return env
 		},
@@ -263,6 +273,12 @@ func (c *Config) warmConfig() warm.Config {
 		// curl | bash. Under a sandboxed kernel (gVisor, Kata) it runs as its
 		// image's user on a writable root, as on Docker; the runtime is the
 		// isolation boundary. Under runc it keeps the hardened context.
+		WorkloadVolume: func(p *pool.Spec) string {
+			if linked(p) {
+				return volumePath
+			}
+			return ""
+		},
 		WorkloadSecurity: func(p *pool.Spec) *corev1.SecurityContext {
 			if !isolated(p) {
 				return nil
@@ -270,6 +286,45 @@ func (c *Config) warmConfig() warm.Config {
 			return kube.WorkloadSecurityContext()
 		},
 	}
+}
+
+// linked reports whether a sandbox's workspace is a link into its volume, at
+// volumePath, rather than the volume itself: a pod that can mount, so the
+// workspace can be one, under a kernel that lets the agent make the link on
+// a writable root.
+func linked(p *pool.Spec) bool {
+	return p.Mounts && isolated(p)
+}
+
+// volumeIn is where the workload of a pod of this shape sees its volume.
+func volumeIn(p *pool.Spec) string {
+	if linked(p) {
+		return volumePath
+	}
+	return workspacePath
+}
+
+// workspaceIn is the workspace the workload's user sees, by the path its
+// command starts in: the link's target in a linked pod, the volume otherwise.
+func workspaceIn(p *pool.Spec) string {
+	if linked(p) {
+		return workspaceTarget
+	}
+	return workspacePath
+}
+
+// artifactDir is where a claim's artifact paths resolve in the volume: the
+// workspace users see, which in a linked pod is a directory of it.
+func artifactDir(p *pool.Spec) string {
+	if linked(p) {
+		return workspaceDir
+	}
+	return ""
+}
+
+// agentIn is the agent's path in the workload of a pod of this shape.
+func agentIn(p *pool.Spec) string {
+	return volumeIn(p) + "/" + sandbox.AgentName
 }
 
 // isolated reports whether a sandbox runs under a sandboxed kernel, which lets

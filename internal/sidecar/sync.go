@@ -264,7 +264,7 @@ func (r *Runner) StopSync(ctx context.Context) {
 // download, archive and upload a caller could have written by hand — including
 // the S3 credentials, which stay on this side of the workload.
 func (r *Runner) apply(ctx context.Context, arts ...artifact.Artifact) error {
-	return r.processArtifacts(ctx, arts, false)
+	return r.processArtifactsIn(ctx, "", arts, false)
 }
 
 // deltaArchivePath is where a delta is staged inside the workspace, next to the

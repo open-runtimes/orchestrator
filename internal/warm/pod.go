@@ -27,7 +27,8 @@ const (
 	VolumeWorkspace = "workspace"
 	VolumeTmp       = "tmp"
 	workspacePath   = config.DefaultWorkspace
-	shimPath        = workspacePath + "/.pool/shim"
+	shimName        = ".pool/shim"
+	shimPath        = workspacePath + "/" + shimName
 
 	portNameProxy          = "proxy"
 	portNameAdmin          = "admin"
@@ -151,6 +152,10 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if cfg.WorkloadEnv != nil {
 		env, _ := json.Marshal(cfg.WorkloadEnv(spec))
 		encoded = append(encoded, env...)
+	}
+	// So is where the workload finds the volume.
+	if volume := workloadVolume(spec, cfg); volume != workspacePath {
+		encoded = append(encoded, " volume:"+volume...)
 	}
 	if custom := workloadSecurity(spec, cfg); custom != nil {
 		security, _ := json.Marshal(custom)
@@ -298,8 +303,8 @@ func gracePeriod(p *pool.Spec) *int64 {
 
 // workerWorkspaceMount receives mounts only for a shape that lets a claim
 // make them.
-func workerWorkspaceMount(p *pool.Spec) corev1.VolumeMount {
-	m := corev1.VolumeMount{Name: VolumeWorkspace, MountPath: workspacePath}
+func workerWorkspaceMount(p *pool.Spec, volume string) corev1.VolumeMount {
+	m := corev1.VolumeMount{Name: VolumeWorkspace, MountPath: volume}
 	if p.Mounts {
 		m.MountPropagation = ptr.To(corev1.MountPropagationHostToContainer)
 	}
@@ -330,21 +335,38 @@ func workloadContainer(p *pool.Spec, cfg Config) corev1.Container {
 		env = append(env, corev1.EnvVar{Name: workload.EnvShimFIFOOwner, Value: strconv.FormatInt(cfg.RunAsUser, 10)})
 	}
 
+	// The shim finds its FIFO where the volume is, which it is told only when
+	// that is not the workspace.
+	volume := workloadVolume(p, cfg)
+	if volume != workspacePath {
+		env = append(env, corev1.EnvVar{Name: envSharedVolume, Value: volume})
+	}
+
 	_, workerVolumeMounts := kube.PersistentVolumes(p.Volumes)
 	return corev1.Container{
 		Name:            ContainerWorkload,
 		Image:           p.Image,
 		ImagePullPolicy: corev1.PullPolicy(cfg.WorkerImagePullPolicy),
-		Command:         []string{shimPath},
+		Command:         []string{volume + "/" + shimName},
 		Env:             env,
-		WorkingDir:      workspacePath,
+		WorkingDir:      volume,
 		VolumeMounts: append([]corev1.VolumeMount{
-			workerWorkspaceMount(p),
+			workerWorkspaceMount(p, volume),
 			{Name: VolumeTmp, MountPath: "/tmp"},
 		}, workerVolumeMounts...),
 		Resources:       workloadResources(p, cfg),
 		SecurityContext: security,
 	}
+}
+
+// workloadVolume is where the workload container mounts the workspace volume.
+func workloadVolume(p *pool.Spec, cfg Config) string {
+	if cfg.WorkloadVolume != nil {
+		if v := cfg.WorkloadVolume(p); v != "" {
+			return v
+		}
+	}
+	return workspacePath
 }
 
 // workloadResources is the workload container's resources: the overcommitted

@@ -982,3 +982,104 @@ func TestRunnerCleanupFailureCanBeRetried(t *testing.T) {
 		})
 	}
 }
+
+func TestRunner_SourcelessWritableMountKeepsWhatItsTargetHolds(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "data", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "data", "src", "main.go"), []byte("package main"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeMounter{}
+	runner := NewRunner("test-job", workspace, 10, WithMounter(fake))
+	if err := runner.Mount(t.Context(), []artifact.Artifact{&artifact.Mount{ID: "m", Out: "data", Writable: true}}); err != nil {
+		t.Fatalf("Mount() error = %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(workspace, "data", ".lower", "src", "main.go"))
+	if err != nil || string(got) != "package main" {
+		t.Fatalf("lower file = %q, %v; want the target's file moved under the overlay", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "data", "src")); !os.IsNotExist(err) {
+		t.Fatalf("target still holds src beside its lower: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(workspace, "data", ".lower", "src", "main.go")); err != nil || info.Mode().Perm() != 0o666 {
+		t.Fatalf("moved file = %v, %v; want mode 666", info, err)
+	}
+}
+
+func TestRunner_ArtifactDirHoldsArtifactsButNotMountTargets(t *testing.T) {
+	workspace := t.TempDir()
+	fake := &fakeMounter{}
+	runner := NewRunner("test-job", workspace, 10, WithMounter(fake), WithArtifactDir("workspace"))
+
+	artifacts := []artifact.Artifact{
+		&artifact.Write{ID: "readme", In: "hello", Out: "README.md"},
+		&artifact.Mount{ID: "m", Out: "workspace", Writable: true, Depends: "readme"},
+	}
+	if err := runner.RunPre(t.Context(), artifacts); err != nil {
+		t.Fatalf("RunPre() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "workspace", "README.md")); err != nil {
+		t.Fatalf("artifact not written in the artifact directory: %v", err)
+	}
+	if err := runner.Mount(t.Context(), artifacts); err != nil {
+		t.Fatalf("Mount() error = %v", err)
+	}
+
+	if got, err := os.ReadFile(filepath.Join(workspace, "workspace", ".lower", "README.md")); err != nil || string(got) != "hello" {
+		t.Fatalf("lower README = %q, %v; want the artifact under the mount", got, err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.mounted) != 1 || fake.mounted[0] != "workspace" {
+		t.Fatalf("mounted = %v, want [workspace] relative to the root", fake.mounted)
+	}
+}
+
+func TestRunner_ArtifactDirResolvesAMountImage(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "workspace"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	createTestArchiveFile(t, filepath.Join(workspace, "workspace", "tools.tar.gz"), map[string]string{"bin/tool": "x"})
+
+	fake := &fakeMounter{}
+	runner := NewRunner("test-job", workspace, 10, WithMounter(fake), WithArtifactDir("workspace"))
+	if err := runner.Mount(t.Context(), []artifact.Artifact{&artifact.Mount{ID: "m", In: "tools.tar.gz", Out: "tools"}}); err != nil {
+		t.Fatalf("Mount() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "tools", ".lower", "bin", "tool")); err != nil {
+		t.Fatalf("image from the artifact directory not extracted: %v", err)
+	}
+}
+
+func TestRunner_FailedSourcelessMountGivesTheTargetItsFilesBack(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "data", "README.md"), []byte("base"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := NewRunner("test-job", workspace, 10, WithMounter(&failingMounter{}))
+	if err := runner.Mount(t.Context(), []artifact.Artifact{&artifact.Mount{ID: "m", Out: "data", Writable: true}}); err == nil {
+		t.Fatal("Mount() error = nil, want the mounter's failure")
+	}
+
+	if got, err := os.ReadFile(filepath.Join(workspace, "data", "README.md")); err != nil || string(got) != "base" {
+		t.Fatalf("README.md after a failed mount = %q, %v; want it back in the target", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "data", ".lower")); !os.IsNotExist(err) {
+		t.Fatalf("lower directory remains after a failed mount: %v", err)
+	}
+}
+
+type failingMounter struct{ fakeMounter }
+
+func (f *failingMounter) Mount(_, _ string, _ mount.Opts) error {
+	return errors.New("mount refused")
+}

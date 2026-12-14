@@ -1,9 +1,9 @@
 package sidecar
 
 import (
-	"os"
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/testutil"
+	"os"
 	"path/filepath"
 	"testing"
 )

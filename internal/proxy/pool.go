@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"orchestrator/internal/artifact"
+	"orchestrator/internal/sidecar"
 	"orchestrator/internal/workload"
 	"os"
 	"path/filepath"
@@ -128,7 +130,14 @@ func (p *Proxy) claim(ctx context.Context, req workload.ClaimRequest) error {
 	// Same materialization path as the job sidecar's pre phase: pre-job
 	// artifacts in dependency order against the shared workspace. No report
 	// sink — the claim response is the result.
-	runner := p.newRunner(req.ClaimID, p.pool.workspace, timeoutSeconds, req.S3Grants)
+	var opts []sidecar.Option
+	if req.ArtifactDir != "" {
+		if !filepath.IsLocal(req.ArtifactDir) {
+			return fmt.Errorf("artifact directory %q is not inside the workspace", req.ArtifactDir)
+		}
+		opts = append(opts, sidecar.WithArtifactDir(req.ArtifactDir))
+	}
+	runner := p.newRunner(req.ClaimID, p.pool.workspace, timeoutSeconds, req.S3Grants, opts...)
 	if err := runner.RunPre(ctx, req.Artifacts); err != nil {
 		return err
 	}
@@ -155,7 +164,7 @@ func (p *Proxy) claim(ctx context.Context, req workload.ClaimRequest) error {
 	if err := p.pool.signalShim(ctx, workload.ShimExec{
 		Command:     req.Command,
 		Environment: req.Environment,
-		WorkDir:     p.pool.workspace,
+		WorkDir:     cmp.Or(req.WorkDir, p.pool.workspace),
 	}); err != nil {
 		return err
 	}

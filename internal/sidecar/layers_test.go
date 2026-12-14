@@ -426,3 +426,32 @@ func TestPushLayer_CountsASiblingsLayers(t *testing.T) {
 		t.Fatal("no manifest may be published past the shared limit")
 	}
 }
+
+// Footprint is what the control plane keeps out of a sandbox's own capture,
+// so every file the sidecar keeps beside a mount must be in it.
+func TestFootprint_HoldsEverySidecarFile(t *testing.T) {
+	t.Parallel()
+	m := &artifact.Mount{Out: "work/", Writable: true, Sync: "s3://b/ws/"}
+	footprint := m.Footprint()
+	for _, p := range []string{
+		filepath.Clean(m.Out), mount.ScratchDir("work"), layersDir(m), snapshotPath(m),
+		beside(m, ".manifest.json"),
+	} {
+		if !slices.Contains(footprint, p) {
+			t.Errorf("%s is not in the mount's footprint %v", p, footprint)
+		}
+	}
+	if slices.Contains(footprint, deltaArchivePath(m)) {
+		t.Errorf("a layered mount keeps no delta archive, footprint %v", footprint)
+	}
+
+	// Only what a mount makes: a workload file named like another kind of
+	// mount's sidecar file stays the workload's.
+	archived := &artifact.Mount{Out: "work", Writable: true, Sync: "s3://b/ws.tgz"}
+	if got, want := archived.Footprint(), []string{"work", mount.ScratchDir("work"), deltaArchivePath(archived)}; !slices.Equal(got, want) {
+		t.Errorf("archive-synced footprint = %v, want %v", got, want)
+	}
+	if got := (&artifact.Mount{Out: "work"}).Footprint(); !slices.Equal(got, []string{"work"}) {
+		t.Errorf("read-only footprint = %v, want only the target", got)
+	}
+}

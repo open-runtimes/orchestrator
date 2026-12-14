@@ -12,6 +12,12 @@ const (
 	// the sandbox is not persistent and the agent restores nothing.
 	EnvPersistEndpoint = "SANDBOX_PERSIST_ENDPOINT"
 
+	// EnvPersistExclude lists, comma-separated and relative to the root,
+	// paths the agent neither captures nor restores. The control plane adds
+	// what the claim's mounts occupy: the sidecar makes those again on every
+	// claim, and a synced mount saves its own tree.
+	EnvPersistExclude = "SANDBOX_PERSIST_EXCLUDE"
+
 	// PersistPresignPath answers POST PersistPresign with PersistURL: a
 	// pre-signed URL for the claim's persist object. Loopback only — it is
 	// the workload's, not the control plane's — and 404 when the claim names
