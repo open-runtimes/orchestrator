@@ -108,8 +108,10 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Quiesce first: the capture must be the last state anyone wrote, so the
-	// data plane stops admitting requests and the ones in flight finish
-	// before it runs. A save that fails reopens it, since the pod is kept.
+	// data plane stops admitting requests and the writes in flight finish
+	// before it runs. Reads are not waited for: a followed stream would hold
+	// every save for the whole wait. A save that fails reopens it, since the
+	// pod is kept.
 	p.draining.Store(true)
 	p.awaitIdle(r.Context(), p.quiesceWait)
 	// The caller's deadline bounds the save; a disconnect cancels it.
@@ -124,19 +126,19 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, saved)
 }
 
-// quiesceWait bounds how long a save waits for in-flight requests to finish.
-// A request still running after it (a long exec, a held-open stream) is not
-// waited for: the save captures the filesystem as it then stands.
+// quiesceWait bounds how long a save waits for in-flight writes to finish.
+// A write still running after it (a long exec) is not waited for: the save
+// captures the filesystem as it then stands.
 const quiesceWait = 10 * time.Second
 
-// awaitIdle waits until no request is being proxied, at most wait or until
-// ctx ends.
+// awaitIdle waits until no write is being proxied, at most wait or until ctx
+// ends.
 func (p *Proxy) awaitIdle(ctx context.Context, wait time.Duration) {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	tick := time.NewTicker(20 * time.Millisecond)
 	defer tick.Stop()
-	for p.inFlight.Load() > 0 {
+	for p.writing.Load() > 0 {
 		select {
 		case <-ctx.Done():
 			return

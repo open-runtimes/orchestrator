@@ -36,7 +36,13 @@ type Proxy struct {
 	sem      chan struct{} // concurrency slots; nil = unlimited
 	waiters  atomic.Int64  // requests queued for a slot
 	inFlight atomic.Int64  // requests currently being proxied
-	requests atomic.Int64  // cumulative accepted requests — the scrape-based idle signal
+	// writing counts the proxied requests that may change the workload's
+	// state: every method but GET, HEAD and OPTIONS, and every upgrade (a
+	// websocket terminal writes through its tunnel). A save waits for these
+	// alone, since a reader (a followed output stream, a long poll) can stay
+	// open for as long as its client does.
+	writing  atomic.Int64
+	requests atomic.Int64 // cumulative accepted requests — the scrape-based idle signal
 	draining atomic.Bool
 	// closing is set once teardown begins and never cleared. It keeps a claim
 	// from being accepted into a pod that is going away — which would hand its
@@ -355,9 +361,14 @@ func (p *Proxy) handleData(w http.ResponseWriter, r *http.Request) {
 
 	p.accumulate(1)
 	defer p.accumulate(-1)
+	if !reads(r) {
+		p.writing.Add(1)
+		defer p.writing.Add(-1)
+	}
 	// Checked again once counted: a request that waited for a slot while a
 	// save closed the data plane must not run during its capture. The save
-	// sets draining before it reads inFlight, so one of the two sees the other.
+	// sets draining before it reads the write count, so one of the two sees
+	// the other.
 	if p.draining.Load() {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
@@ -405,6 +416,16 @@ func (p *Proxy) acquire(ctx context.Context) (func(), bool) {
 }
 
 func (p *Proxy) releaseSlot() { <-p.sem }
+
+// reads reports whether a request only reads: a safe method, by HTTP's
+// contract, that asks for no upgrade. An upgraded connection is a tunnel both
+// ways, whatever method opened it.
+func reads(r *http.Request) bool {
+	if r.Header.Get("Upgrade") != "" {
+		return false
+	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+}
 
 // writeProxyError maps transport failures: request deadline → 504, everything
 // else (dial and connection errors) → 502, with no upstream detail leaked.

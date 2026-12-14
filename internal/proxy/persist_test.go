@@ -1,14 +1,17 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/workload"
 	"testing"
+	"time"
 )
 
 const testPersist = "s3://bucket/sandboxes/sbx-1.tar"
@@ -234,4 +237,131 @@ func getStatus(t *testing.T, url string) int {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// A save waits for writes in flight, but not for a reader held open: a
+// followed output stream would otherwise hold every stop for the whole wait.
+func TestPersistSaveWaitsForWritesNotReads(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workload.AgentPersistPath:
+			_ = json.NewEncoder(w).Encode(workload.Saved{ETag: "abc"})
+		case "/stream":
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+	}))
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	p.quiesceWait = 5 * time.Second
+	waitReady(t, p)
+	save := localURL(t, p.AdminAddr(), workload.PersistSavePath)
+
+	// A followed stream stays open across the save.
+	streamReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, localURL(t, p.DataAddr(), "/stream"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := http.DefaultClient.Do(streamReq)
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	t.Cleanup(func() { _ = stream.Body.Close() })
+	if stream.StatusCode != http.StatusOK {
+		t.Fatalf("open stream: got %d, want 200", stream.StatusCode)
+	}
+
+	// Test for SUCCESS: the open reader does not hold the save.
+	began := time.Now()
+	if status, body := postJSON(t, save, testClaimToken, nil); status != http.StatusOK {
+		t.Fatalf("save: got %d %s", status, body)
+	}
+	if took := time.Since(began); took > 500*time.Millisecond {
+		t.Fatalf("save waited %v for an open reader", took)
+	}
+}
+
+// A write in flight is still waited for, so the capture holds what it wrote.
+func TestPersistSaveWaitsForAWriteInFlight(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workload.AgentPersistPath:
+			_ = json.NewEncoder(w).Encode(workload.Saved{ETag: "abc"})
+		case "/write":
+			time.Sleep(300 * time.Millisecond)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	p.quiesceWait = 5 * time.Second
+	waitReady(t, p)
+	save := localURL(t, p.AdminAddr(), workload.PersistSavePath)
+	wrote := make(chan time.Time, 1)
+	go func() {
+		writeReq, err := http.NewRequestWithContext(t.Context(), http.MethodPost, localURL(t, p.DataAddr(), "/write"), nil)
+		if err != nil {
+			return
+		}
+		if resp, err := http.DefaultClient.Do(writeReq); err == nil {
+			_ = resp.Body.Close()
+		}
+		wrote <- time.Now()
+	}()
+	waitFor(t, "the write in flight", func() bool { return p.writing.Load() > 0 })
+	if status, body := postJSON(t, save, testClaimToken, nil); status != http.StatusOK {
+		t.Fatalf("save during a write: got %d %s", status, body)
+	}
+	savedAt := time.Now()
+	if finished := <-wrote; finished.After(savedAt) {
+		t.Fatalf("save answered at %v, before the write finished at %v", savedAt, finished)
+	}
+}
+
+// An upgraded connection counts as a write: a websocket terminal opens with a
+// GET, then writes through its tunnel for as long as it stays open.
+func TestPersistSaveCountsAnUpgradeAsAWrite(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		_ = rw.Flush()
+		<-release
+	}))
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	waitReady(t, p)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", p.DataAddr())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := io.WriteString(conn, "GET /terminal HTTP/1.1\r\nHost: sandbox\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); err != nil {
+		t.Fatalf("write handshake: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read handshake: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("handshake: got %d, want 101", resp.StatusCode)
+	}
+
+	// Test for SUCCESS: the open tunnel is counted, so a save waits for it.
+	if got := p.writing.Load(); got != 1 {
+		t.Fatalf("writes in flight: got %d, want 1", got)
+	}
 }
