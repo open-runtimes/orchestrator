@@ -46,6 +46,8 @@ ServiceAccount allowed only in that plane's namespace.
   value: {{ toJson $root.Values.sandbox.pools | quote }}
 - name: SANDBOX_AGENT_IMAGE
   value: {{ include "orchestrator.image" (dict "root" $root "image" $root.Values.images.sandboxAgent) | quote }}
+- name: SANDBOX_AGENT_PREWARM
+  value: {{ $root.Values.sandbox.agentPrewarm | quote }}
 {{- end }}
 {{- include "orchestrator.leaderEnv" (dict "values" $v.leaderElection "lease" (printf "%s-%s" (default (include "orchestrator.componentName" (dict "root" $root "component" "pool-controller")) $v.leaderElection.leaseName) .kind) "prefix" "KUBE_POOL_") }}
 {{- include "orchestrator.s3Env" (dict "root" $root "plane" .plane) }}

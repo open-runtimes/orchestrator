@@ -778,3 +778,26 @@ func TestCreate_NoPreviewDomainNoPreviewURLs(t *testing.T) {
 		t.Errorf("previewUrls: want none, got %v", status.PreviewURLs)
 	}
 }
+
+// With prewarm on, the agent a claim would run starts in the warm pod; a pool
+// that runs its own command is left alone.
+func TestWorkloadEnv_PrewarmsTheAgent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		prewarm bool
+		command string
+		want    string
+	}{
+		{"on", true, "", agentPath},
+		{"off", false, "", ""},
+		{"own command", true, "node server.js", ""},
+	} {
+		cfg := Config{SandboxDomain: "sandboxes.test", AgentPrewarm: tc.prewarm}
+		cfg.applyDefaults()
+		env := cfg.warmConfig().WorkloadEnv(&pool.Spec{Port: 3000, Command: tc.command})
+		if got := env[workload.EnvShimPrewarm]; got != tc.want {
+			t.Errorf("%s: %s = %q, want %q", tc.name, workload.EnvShimPrewarm, got, tc.want)
+		}
+	}
+}
