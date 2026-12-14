@@ -485,14 +485,17 @@ func TestWorkloadSecurity_IsolatedSandboxesKeepTheImageUser(t *testing.T) {
 	}
 }
 
-// A sandbox is held to the cores it was sized for; only jobs and deployment
-// pools burst into idle cores.
+// A sandbox's CPU is capped, at sandboxCPUBurst times the cores it was sized for.
 func TestWarmConfig_CapsSandboxCPU(t *testing.T) {
 	t.Parallel()
 	cfg := Config{SandboxDomain: "sandboxes.test"}
 	cfg.applyDefaults()
-	if !cfg.warmConfig().CPULimit {
-		t.Error("sandbox warm pods must cap CPU at the declared cores")
+	wc := cfg.warmConfig()
+	if !wc.CPULimit {
+		t.Error("sandbox wc pods must cap CPU")
+	}
+	if wc.CPUBurst != sandboxCPUBurst {
+		t.Errorf("CPUBurst: got %v, want %v", wc.CPUBurst, sandboxCPUBurst)
 	}
 }
 
