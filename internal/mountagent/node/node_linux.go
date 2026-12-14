@@ -254,6 +254,16 @@ func (a *Agent) Handler() http.Handler {
 		return struct{}{}, b.Unmount(req.Target)
 	}))
 	mux.HandleFunc("POST /v1/snapshot", serve(a, func(b mount.Beneath, req mountagent.SnapshotRequest) (any, error) {
+		// Snapshot refuses a user-namespaced pod, whose upper holds host ids;
+		// it can only tell when it is given the pod's map.
+		idmap, err := podIDMap(b.Dir)
+		if err != nil {
+			return nil, err
+		}
+		if idmap != nil {
+			defer idmap.Close()
+			b.IDMap = idmap
+		}
 		return struct{}{}, b.Snapshot(req.Target, req.Out)
 	}))
 	mux.HandleFunc("POST /v1/mounted", serve(a, func(b mount.Beneath, req mountagent.TargetRequest) (any, error) {

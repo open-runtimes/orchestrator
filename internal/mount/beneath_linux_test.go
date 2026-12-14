@@ -326,6 +326,19 @@ func TestBeneathMountLifecycle(t *testing.T) {
 		}
 	})
 
+	// A writable mount's own entries count too: 62 layers and the lower,
+	// scratch and overlay are 65 entries, one past the limit.
+	t.Run("layers count against the mount limit", func(t *testing.T) {
+		layers := make([]string, MaxMounts-2)
+		for i := range layers {
+			layers[i] = "img.sqfs"
+		}
+		err := b.Mount("img.sqfs", "toomany", Opts{Writable: true, Layers: layers})
+		if err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("mount past the limit: %v", err)
+		}
+	})
+
 	t.Run("failed mount leaves nothing behind", func(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(ws, "junk.img"), []byte("not an image"), 0o644); err != nil {
 			t.Fatal(err)
