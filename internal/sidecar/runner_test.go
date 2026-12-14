@@ -369,6 +369,7 @@ type fakeMounter struct {
 	unmounted  []string
 	active     map[string]bool
 	unmountErr error
+	snapshot   func(target, out string) error // nil: Snapshot does nothing
 }
 
 func (f *fakeMounter) Mount(image, target string, opts mount.Opts) error {
@@ -397,7 +398,12 @@ func (f *fakeMounter) Unmount(target string) error {
 	return nil
 }
 
-func (f *fakeMounter) Snapshot(_, _ string) error { return nil }
+func (f *fakeMounter) Snapshot(target, out string) error {
+	if f.snapshot == nil {
+		return nil
+	}
+	return f.snapshot(target, out)
+}
 
 func (f *fakeMounter) IsMounted(target string) (bool, error) {
 	f.mu.Lock()

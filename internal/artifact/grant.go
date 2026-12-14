@@ -65,8 +65,14 @@ func GrantsFor(artifacts []Artifact, profiles config.S3Profiles) Grants {
 				add(objectScope, http.MethodPut, a.Out)
 			}
 		case *Mount:
-			add(objectScope, http.MethodGet, a.Sync)
-			add(objectScope, http.MethodPut, a.Sync)
+			// A sync destination ending in "/" keeps a manifest and layers
+			// under it, so the grant covers the prefix.
+			scope := objectScope
+			if strings.HasSuffix(a.Sync, "/") {
+				scope = prefixScope
+			}
+			add(scope, http.MethodGet, a.Sync)
+			add(scope, http.MethodPut, a.Sync)
 		}
 	}
 	return g

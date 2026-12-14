@@ -45,6 +45,10 @@ type Mount struct {
 	// out, so a workspace survives its sandbox without the orchestrator owning
 	// any storage. Requires Writable: without an overlay there is no delta.
 	//
+	// A destination ending in "/" is layered: each session's upper is kept as
+	// an erofs layer under it, named in <sync>manifest.json, and a resume stacks
+	// the layers in the overlay instead of unpacking an archive.
+	//
 	// Setting it also moves the upper layer off tmpfs and onto the shared
 	// workspace, so Size no longer applies — the workspace volume's own limit
 	// does.

@@ -82,9 +82,10 @@ type Runner struct {
 	mounted          []string // mount targets to unmount on teardown
 	emitter          emitter.Emitter[job.ArtifactReport]
 	signer           artifact.Signer
-	postFileGrace    time.Duration // wait for a post-job artifact's source file
-	holdGrace        time.Duration // how long the hold outlasts the job deadline
-	sync             syncState     // delta sync loops for synced mounts
+	postFileGrace    time.Duration       // wait for a post-job artifact's source file
+	holdGrace        time.Duration       // how long the hold outlasts the job deadline
+	sync             syncState           // delta sync loops for synced mounts
+	layers           map[string][]string // mount id → restored layers to stack, newest first
 }
 
 // NewRunner creates a new sidecar runner. Production callers pass WithArtifactListener.
@@ -314,11 +315,24 @@ func (r *Runner) Mount(ctx context.Context, artifacts []artifact.Artifact) error
 
 	// A synced mount is restored before its overlay is stacked: the delta has to
 	// be in the upper layer when the workload first looks, not merged in after.
+	// A layered one is restored as images the overlay stacks instead.
 	for _, m := range mounts {
-		if m.Sync == "" {
+		var err error
+		switch {
+		case m.Sync == "":
 			continue
+		case layered(m):
+			var layers []string
+			if layers, err = r.restoreLayers(ctx, m); err == nil {
+				if r.layers == nil {
+					r.layers = map[string][]string{}
+				}
+				r.layers[m.ID] = layers
+			}
+		default:
+			err = r.restoreDelta(ctx, m)
 		}
-		if err := r.restoreDelta(ctx, m); err != nil {
+		if err != nil {
 			return errors.Join(fmt.Errorf("mount %s: %w", m.ID, err), r.unmountAll())
 		}
 	}
@@ -350,7 +364,13 @@ func (r *Runner) Release() error {
 	ctx, cancel := context.WithTimeout(context.Background(), r.phaseTimeout())
 	defer cancel()
 	r.StopSync(ctx)
-	return r.unmountAll()
+	if err := r.unmountAll(); err != nil {
+		return err
+	}
+	r.sync.mu.Lock()
+	synced := r.sync.mounts
+	r.sync.mu.Unlock()
+	return r.removeLayers(synced)
 }
 
 // RunPost waits for the worker to finish, then processes post-job artifacts.
@@ -490,6 +510,7 @@ func (r *Runner) establishMounts(ctx context.Context, mounts []*artifact.Mount) 
 				// A synced delta must outlive each write and be readable by the
 				// artifact runner, which a tmpfs upper is not.
 				UpperOnDisk: m.Sync != "",
+				Layers:      r.layers[m.ID],
 			})
 			if err != nil && sourceDir {
 				_ = r.inWorkspace(func(ws *os.Root) error { return ws.RemoveAll(source) })
