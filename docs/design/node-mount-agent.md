@@ -86,7 +86,7 @@ The worker can write anything in the workspace, including replacing `out` with a
 
 New pieces:
 
-- `cmd/mount-agent`: the CSI Identity and Node services, inline volumes only and no controller, plus the mount API (`/v1/mount`, `/v1/unmount`, `/v1/mounted`). Built with ko like the other binaries.
+- `cmd/mount-agent`: the CSI Identity and Node services, inline volumes only and no controller, plus the mount API (`/v1/mount`, `/v1/unmount`, `/v1/mounted`, and `/v1/snapshot`, which writes a writable mount's upper as an lz4 erofs image that a later `/v1/mount` stacks in `layers`). Built with ko like the other binaries.
 - Chart: `mountAgent.enabled`, a DaemonSet (privileged, host network, `/var/lib/kubelet` with `Bidirectional`, `/dev`, `node-driver-registrar`) and the `CSIDriver` object. No Secret, since tokens are per pod. No NetworkPolicy either: the agent runs on the host network, where pod policies do not apply, and the token is the boundary anyway.
 - One switch: enabling `mountAgent` sets `KUBE_MOUNT_AGENT_PORT` on the services, and every pod that mounts then goes through the agent; without it they mount from the privileged sidecar as before. The driver name is a constant. Both modes share one mounter (`mount.Beneath`), so the in-pod path gets the same symlink-safe resolution. The Docker backend is unaffected: Docker jobs keep their privileged sidecar, and Docker deployments and sandboxes keep refusing mounts.
 

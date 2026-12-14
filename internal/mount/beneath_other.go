@@ -17,3 +17,5 @@ func (Beneath) Mount(source, target string, opts Opts) error { return errUnsuppo
 func (Beneath) Unmount(target string) error { return errUnsupported }
 
 func (Beneath) IsMounted(target string) (bool, error) { return false, errUnsupported }
+
+func (Beneath) Snapshot(target, out string) error { return errUnsupported }

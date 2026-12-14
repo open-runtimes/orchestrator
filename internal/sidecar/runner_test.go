@@ -397,6 +397,8 @@ func (f *fakeMounter) Unmount(target string) error {
 	return nil
 }
 
+func (f *fakeMounter) Snapshot(_, _ string) error { return nil }
+
 func (f *fakeMounter) IsMounted(target string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

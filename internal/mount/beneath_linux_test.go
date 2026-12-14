@@ -256,6 +256,89 @@ func TestBeneathMountLifecycle(t *testing.T) {
 		}
 	})
 
+	// Each session's upper becomes an image, and the next session mounts the
+	// images as layers instead of copying them back. What a session deleted
+	// must stay deleted: whiteouts hide a file below, an opaque directory
+	// hides an older directory's contents.
+	t.Run("snapshots stack as layers", func(t *testing.T) {
+		session := func(name string, layers ...string) string {
+			t.Helper()
+			if err := b.Mount("img.sqfs", name, Opts{Writable: true, UpperOnDisk: true, Layers: layers}); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(ws, name)
+		}
+		end := func(name, snapshot string) {
+			t.Helper()
+			if err := b.Snapshot(name, snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Unmount(name); err != nil {
+				t.Fatal(err)
+			}
+			assertNoMountsUnder(t, filepath.Join(ws, name))
+			if _, err := os.Stat(filepath.Join(ws, LayersDir(name))); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s left behind: %v", LayersDir(name), err)
+			}
+		}
+
+		// Session 1 adds files and a directory.
+		dir := session("s1")
+		must(t, os.WriteFile(filepath.Join(dir, "one.txt"), []byte("first"), 0o644))
+		must(t, os.MkdirAll(filepath.Join(dir, "d"), 0o755))
+		must(t, os.WriteFile(filepath.Join(dir, "d/old"), []byte("old"), 0o644))
+		must(t, os.Symlink("one.txt", filepath.Join(dir, "link")))
+		end("s1", "layers/1.erofs")
+
+		// Session 2 sees it, deletes a file from the image, replaces the
+		// directory, and changes a file from session 1.
+		dir = session("s2", "layers/1.erofs")
+		assertContent(t, filepath.Join(dir, "d/old"), "old")
+		must(t, os.Remove(filepath.Join(dir, "hello.txt")))
+		must(t, os.RemoveAll(filepath.Join(dir, "d")))
+		must(t, os.MkdirAll(filepath.Join(dir, "d"), 0o755))
+		must(t, os.WriteFile(filepath.Join(dir, "d/new"), []byte("new"), 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, "one.txt"), []byte("second"), 0o644))
+		end("s2", "s2.erofs") // at the top level, beside the mount, as the sidecar stages it
+
+		// Session 3 mounts both layers, newest first.
+		dir = session("s3", "s2.erofs", "layers/1.erofs")
+		assertContent(t, filepath.Join(dir, "one.txt"), "second")
+		assertContent(t, filepath.Join(dir, "d/new"), "new")
+		assertContent(t, filepath.Join(dir, "link"), "second")
+		for _, gone := range []string{"hello.txt", "d/old"} {
+			if _, err := os.Lstat(filepath.Join(dir, gone)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s came back: %v", gone, err)
+			}
+		}
+		// The layers are read-only; writes land in the new upper.
+		must(t, os.WriteFile(filepath.Join(dir, "d/new"), []byte("third"), 0o644))
+		assertContent(t, filepath.Join(ws, UpperDir("s3"), "d/new"), "third")
+		if err := b.Unmount("s3"); err != nil {
+			t.Fatal(err)
+		}
+		assertNoMountsUnder(t, dir)
+	})
+
+	t.Run("layers need a writable mount", func(t *testing.T) {
+		if err := b.Mount("img.sqfs", "rolayers", Opts{Layers: []string{"img.sqfs"}}); err == nil {
+			t.Fatal("stacked layers on a read-only mount")
+		}
+	})
+
+	// A writable mount's own entries count too: 62 layers and the lower,
+	// scratch and overlay are 65 entries, one past the limit.
+	t.Run("layers count against the mount limit", func(t *testing.T) {
+		layers := make([]string, MaxMounts-2)
+		for i := range layers {
+			layers[i] = "img.sqfs"
+		}
+		err := b.Mount("img.sqfs", "toomany", Opts{Writable: true, Layers: layers})
+		if err == nil || !strings.Contains(err.Error(), "limit") {
+			t.Fatalf("mount past the limit: %v", err)
+		}
+	})
+
 	t.Run("failed mount leaves nothing behind", func(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(ws, "junk.img"), []byte("not an image"), 0o644); err != nil {
 			t.Fatal(err)
@@ -266,6 +349,13 @@ func TestBeneathMountLifecycle(t *testing.T) {
 		assertNoMountsUnder(t, filepath.Join(ws, "broken"))
 		assertNoMountsUnder(t, filepath.Join(ws, ScratchDir("broken")))
 	})
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertContent(t *testing.T, path, want string) {

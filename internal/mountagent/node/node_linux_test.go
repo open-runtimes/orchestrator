@@ -125,6 +125,23 @@ func TestPublishMountUnpublish(t *testing.T) {
 		}
 	}
 
+	// A session's changes come back as a layer of the next mount.
+	if err := os.WriteFile(filepath.Join(target, "code/session.txt"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Snapshot("code", "layers/1.erofs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Mount("code.sqfs", "next", mount.Opts{Writable: true, Layers: []string{"layers/1.erofs"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(target, "next/session.txt")); err != nil || string(got) != "kept" {
+		t.Fatalf("layered content = %q, %v", got, err)
+	}
+	if err := c.Snapshot("code", "../escape.erofs"); err == nil {
+		t.Error("agent wrote a snapshot outside the workspace")
+	}
+
 	// Leave the overlay up: unpublish must take it apart on its own, as it
 	// does when a sidecar dies before releasing.
 	if _, err := a.NodeUnpublishVolume(ctx, &csi.NodeUnpublishVolumeRequest{VolumeId: "csi-test", TargetPath: target}); err != nil {
