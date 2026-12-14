@@ -66,12 +66,16 @@ func (b Beneath) Mount(source, target string, opts Opts) error {
 		// workspace through its own ID-mapped volume, cannot map back.
 		return errors.New("a synced mount is not supported in a user-namespaced pod")
 	}
-	// Count what this mount adds, not only what is there: a writable image
-	// mount takes up to three entries (lower, tmpfs scratch, overlay), plus
-	// one per layer.
+	// Count what this mount adds, not only what is there: a writable mount
+	// takes up to three entries (lower, tmpfs scratch, overlay), a read-only
+	// directory two (the lower bound on itself, then at the target), an image
+	// one; plus one per layer.
 	added := 1
-	if opts.Writable {
+	switch {
+	case opts.Writable:
 		added = 3
+	case opts.SourceDir:
+		added = 2
 	}
 	added += len(layers)
 	if n, err := countMountsUnder(root.Path()); err != nil {
