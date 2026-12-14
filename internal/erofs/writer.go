@@ -690,9 +690,17 @@ func (w *erofsWriter) writeDataBlocks(out io.Writer) error {
 			expected := int64(ds)
 			var written int64
 			var err error
-			limited := io.LimitReader(e.data, expected)
+			src := e.data
+			if lazy, ok := src.(*lazyFileReader); ok {
+				file, openErr := lazy.open()
+				if openErr != nil {
+					return fmt.Errorf("write data for %s: %w", e.path, openErr)
+				}
+				src = file
+			}
+			limited := io.LimitReader(src, expected)
 			// Use io.Copy for *os.File sources to enable copy_file_range.
-			if _, ok := e.data.(*os.File); ok {
+			if _, ok := src.(*os.File); ok {
 				written, err = io.Copy(out, limited)
 			} else {
 				written, err = io.CopyBuffer(onlyWriter{out}, limited, w.copyBuf)
