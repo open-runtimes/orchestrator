@@ -37,21 +37,21 @@ func main() {
 		return
 	}
 
-	workspace := config.Workspace()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(logSink(workspace), nil)).With("service", "pool-shim"))
+	dir := config.ShimDir()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logSink(dir), nil)).With("service", "pool-shim"))
 
-	if err := run(workspace); err != nil {
+	if err := run(dir); err != nil {
 		slog.Error("Shim failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-// logSink opens the workspace log file, falling back to discard — a shim
+// logSink opens the shim's log file in dir, falling back to discard — a shim
 // that cannot log must still activate, and must never write to the
 // workload's output stream: the container's output stream is the workload's
 // activation output, collected verbatim by the pool backends.
-func logSink(workspace string) io.Writer {
-	f, err := os.OpenFile(filepath.Join(workspace, workload.ShimLogName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+func logSink(dir string) io.Writer {
+	f, err := os.OpenFile(filepath.Join(dir, workload.ShimLogName), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return io.Discard
 	}
@@ -85,8 +85,8 @@ func install(path string) error {
 	return dst.Close()
 }
 
-func run(workspace string) error {
-	fifoPath := filepath.Join(workspace, workload.ShimFIFOName)
+func run(dir string) error {
+	fifoPath := filepath.Join(dir, workload.ShimFIFOName)
 
 	if err := syscall.Mkfifo(fifoPath, 0o600); err != nil && !os.IsExist(err) {
 		return err

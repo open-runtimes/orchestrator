@@ -177,6 +177,25 @@ func TestPoolClaimCarriesItsWorkDir(t *testing.T) {
 	}
 }
 
+// A gVisor pod that mounts its workspace keeps the shim's FIFO in its own shared
+// volume, since the CSI workspace is not shared between the pod's containers.
+func TestPoolClaimSignalsTheShimInItsShimDir(t *testing.T) {
+	cfg := poolConfig(t)
+	cfg.ShimDir = t.TempDir()
+	execCh := shimReader(t, cfg.ShimDir)
+	p := startProxy(t, cfg)
+
+	status := postActivate(t, p, testClaimToken, workload.ClaimRequest{ClaimID: "act-1", Command: "true", Port: 1})
+	if status != http.StatusOK {
+		t.Fatalf("claim: got %d, want 200", status)
+	}
+	select {
+	case <-execCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shim in the shim dir never received the exec payload")
+	}
+}
+
 func TestPoolClaimResolvesArtifactsInItsArtifactDir(t *testing.T) {
 	cfg := poolConfig(t)
 	shimReader(t, cfg.Workspace)
