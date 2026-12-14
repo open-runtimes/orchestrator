@@ -92,9 +92,7 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 			TerminationGracePeriodSeconds: gracePeriod(p),
 			AutomountServiceAccountToken:  &autoMount,
 			// The namespace's services are no business of a workload, and
-			// their addresses would show in its environment. Not part of the
-			// spec hash: a pod built with them is replaced as it is claimed,
-			// not all at once on upgrade.
+			// their addresses would show in its environment.
 			EnableServiceLinks: new(false),
 			Tolerations:        cfg.Tolerations,
 			NodeSelector:       cfg.NodeSelector,
@@ -188,6 +186,9 @@ func poolSpecHash(spec *pool.Spec, cfg Config) string {
 	if cfg.Agent.Image != "" {
 		encoded = append(encoded, " agent-image "+cfg.Agent.Image...)
 	}
+	// A pod built with service links shows every service in the namespace,
+	// and the API server, to the workload: it must be replaced, not claimed.
+	encoded = append(encoded, " no-service-links"...)
 	if security, _ := json.Marshal(cfg.PodSecurityContext); string(security) != "{}" {
 		encoded = append(encoded, security...)
 	}
