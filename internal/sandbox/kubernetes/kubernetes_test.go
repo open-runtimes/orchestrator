@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"orchestrator/internal/apperrors"
+	"orchestrator/internal/artifact"
 	"orchestrator/internal/claim"
 	"orchestrator/internal/deployment"
 	"orchestrator/internal/pool"
@@ -799,5 +800,38 @@ func TestWorkloadEnv_PrewarmsTheAgent(t *testing.T) {
 		if got := env[workload.EnvShimPrewarm]; got != tc.want {
 			t.Errorf("%s: %s = %q, want %q", tc.name, workload.EnvShimPrewarm, got, tc.want)
 		}
+	}
+}
+
+// A persistent sandbox's agent must not capture what its mounts occupy: the
+// sidecar makes that again on every claim, and a synced mount saves its tree
+// itself. What the caller excludes is kept.
+func TestClaimRequest_PersistExcludesMounts(t *testing.T) {
+	t.Parallel()
+	req := claimRequest(&pool.Spec{Port: 3000}, &sandbox.Request{
+		ID:          "sbx",
+		Persist:     "s3://b/sbx.tgz",
+		Environment: map[string]string{workload.EnvPersistExclude: "home/user/.cache"},
+		Artifacts: []artifact.Artifact{
+			&artifact.Download{ID: "img", In: "s3://b/base.erofs", Out: "base.erofs"},
+			&artifact.Mount{ID: "tree", In: "base.erofs", Out: "work/", Writable: true, Sync: "s3://b/ws/"},
+		},
+	})
+	got := strings.Split(req.Environment[workload.EnvPersistExclude], ",")
+	for _, want := range []string{"home/user/.cache", "workspace/work", "workspace/work.scratch", "workspace/work.images"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("exclude %v lacks %q", got, want)
+		}
+	}
+	if slices.Contains(got, "workspace/base.erofs") {
+		t.Error("only mounts are excluded, not every artifact")
+	}
+
+	// A sandbox that does not persist gets no agent persistence settings.
+	plain := claimRequest(&pool.Spec{Port: 3000}, &sandbox.Request{ID: "sbx", Artifacts: []artifact.Artifact{
+		&artifact.Mount{ID: "tree", In: "base.erofs", Out: "work"},
+	}})
+	if _, ok := plain.Environment[workload.EnvPersistExclude]; ok {
+		t.Error("a sandbox that does not persist needs no exclusions")
 	}
 }

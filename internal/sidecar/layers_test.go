@@ -426,3 +426,19 @@ func TestPushLayer_CountsASiblingsLayers(t *testing.T) {
 		t.Fatal("no manifest may be published past the shared limit")
 	}
 }
+
+// Footprint is what the control plane keeps out of a sandbox's own capture,
+// so every file the sidecar keeps beside a mount must be in it.
+func TestFootprint_HoldsEverySidecarFile(t *testing.T) {
+	t.Parallel()
+	m := &artifact.Mount{Out: "work/", Writable: true, Sync: "s3://b/ws/"}
+	footprint := m.Footprint()
+	for _, p := range []string{
+		filepath.Clean(m.Out), mount.ScratchDir("work"), layersDir(m), snapshotPath(m),
+		beside(m, ".manifest.json"), deltaArchivePath(m),
+	} {
+		if !slices.Contains(footprint, p) {
+			t.Errorf("%s is not in the mount's footprint %v", p, footprint)
+		}
+	}
+}

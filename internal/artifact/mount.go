@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 )
 
 // Sync bounds. A floor on the interval keeps a mount from turning into a
@@ -58,6 +59,19 @@ type Mount struct {
 	// this is how much work is at risk if the pod dies without one.
 	SyncIntervalSeconds int    `json:"syncIntervalSeconds,omitempty"`
 	Depends             string `json:"depends,omitempty"`
+}
+
+// Footprint is every workspace path a mount occupies: its target, and the
+// directories and files the sidecar keeps beside it (the overlay's scratch,
+// a synced mount's restored images and staged uploads). All of it is made
+// again when the mount is, so none of it is the workload's to keep.
+func (a *Mount) Footprint() []string {
+	out := path.Clean(a.Out)
+	paths := []string{out, out + ".scratch"}
+	if a.Sync != "" {
+		paths = append(paths, out+".images", out+".snapshot.erofs", out+".manifest.json", out+".delta.tgz")
+	}
+	return paths
 }
 
 func (a *Mount) ArtifactID() string   { return a.ID }
