@@ -298,10 +298,12 @@ func linked(p *pool.Spec) bool {
 	return isolated(p)
 }
 
-// volumeFiles are what the pod keeps at its volume's root to run the sandbox:
+// volumeFiles is what the pod keeps at its volume's root to run the sandbox:
 // the agent, the shim's directory (internal/warm's shimName), its FIFO and its
 // log. They are the pod's, not the sandbox's, so a capture never holds them.
-var volumeFiles = []string{sandbox.AgentName, ".pool", workload.ShimFIFOName, workload.ShimLogName}
+func volumeFiles() []string {
+	return []string{sandbox.AgentName, ".pool", workload.ShimFIFOName, workload.ShimLogName}
+}
 
 // volumeIn is where the workload of a pod of this shape sees its volume.
 func volumeIn(p *pool.Spec) string {

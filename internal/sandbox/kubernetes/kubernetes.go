@@ -265,7 +265,7 @@ func persistExclude(p *pool.Spec, artifacts []artifact.Artifact) []string {
 	volume := volumeIn(p)
 	var out []string
 	if linked(p) {
-		for _, name := range volumeFiles {
+		for _, name := range volumeFiles() {
 			out = append(out,
 				strings.TrimPrefix(path.Join(volume, name), "/"),
 				strings.TrimPrefix(path.Join(workspacePath, name), "/"),
