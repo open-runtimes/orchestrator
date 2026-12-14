@@ -128,6 +128,11 @@ type Config struct {
 	// the pool's own — the agent's SANDBOX_* settings, for consumers that
 	// install it.
 	WorkloadEnv func(p *pool.Spec) map[string]string
+	// WorkloadVolume, when it returns a path, is where the workload container
+	// mounts the workspace volume instead of the workspace path every other
+	// container uses — so the workload's own path there can be something
+	// else, such as a link into the volume. Nil, or "", keeps the workspace.
+	WorkloadVolume func(p *pool.Spec) string
 	// WorkloadSecurity, when it returns non-nil, replaces the hardened security
 	// context of the workload container — for consumers whose workloads must
 	// install software (a sandbox under gVisor runs as its image's user on a

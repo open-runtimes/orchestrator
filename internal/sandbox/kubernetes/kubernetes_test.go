@@ -835,3 +835,51 @@ func TestClaimRequest_PersistExcludesMounts(t *testing.T) {
 		t.Error("a sandbox that does not persist needs no exclusions")
 	}
 }
+
+// A gVisor sandbox that can mount sees its volume at /sandbox, and its agent
+// links /workspace into it: a mount the sidecar makes at the volume's
+// "workspace" then shows at /workspace. Every other sandbox keeps the volume
+// at /workspace.
+func TestLinkedSandbox_WorkspaceLinksIntoTheVolume(t *testing.T) {
+	t.Parallel()
+	cfg := Config{SandboxDomain: "sandboxes.test", AgentPrewarm: true}
+	cfg.applyDefaults()
+	wc := cfg.warmConfig()
+	mounting := &pool.Spec{Port: 3000, Mounts: true, RuntimeClass: deployment.RuntimeClassGvisor}
+
+	if got := wc.WorkloadVolume(mounting); got != "/sandbox" {
+		t.Errorf("volume = %q, want /sandbox", got)
+	}
+	env := wc.WorkloadEnv(mounting)
+	if env["SANDBOX_WORKSPACE"] != "/workspace" || env["SANDBOX_WORKSPACE_TARGET"] != "/sandbox/workspace" {
+		t.Errorf("workspace env = %v", env)
+	}
+	if got := env[workload.EnvShimPrewarm]; got != "/sandbox/"+sandbox.AgentName {
+		t.Errorf("prewarm = %q", got)
+	}
+	req := claimRequest(mounting, &sandbox.Request{
+		ID: "sbx", Persist: "s3://b/sbx.tgz",
+		Artifacts: []artifact.Artifact{&artifact.Mount{ID: "ws", Out: "workspace", Writable: true, Sync: "s3://b/ws/"}},
+	})
+	if req.Command != "/sandbox/"+sandbox.AgentName || req.WorkDir != "/sandbox" {
+		t.Errorf("command = %q in %q", req.Command, req.WorkDir)
+	}
+	if got := strings.Split(req.Environment[workload.EnvPersistExclude], ","); !slices.Contains(got, "sandbox/workspace") {
+		t.Errorf("exclude %v lacks the mount as the agent sees it", got)
+	}
+
+	for name, p := range map[string]*pool.Spec{
+		"gvisor without mounts": {Port: 3000, RuntimeClass: deployment.RuntimeClassGvisor},
+		"runc with mounts":      {Port: 3000, Mounts: true},
+	} {
+		if got := wc.WorkloadVolume(p); got != "" {
+			t.Errorf("%s: volume = %q, want the workspace", name, got)
+		}
+		if _, ok := wc.WorkloadEnv(p)["SANDBOX_WORKSPACE_TARGET"]; ok {
+			t.Errorf("%s: no link without a mounting, isolated pod", name)
+		}
+		if got := claimRequest(p, &sandbox.Request{ID: "sbx"}); got.Command != agentPath || got.WorkDir != workspacePath {
+			t.Errorf("%s: command = %q in %q, want %q in %q", name, got.Command, got.WorkDir, agentPath, workspacePath)
+		}
+	}
+}

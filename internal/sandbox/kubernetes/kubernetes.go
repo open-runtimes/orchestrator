@@ -229,7 +229,7 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 			env = map[string]string{}
 		}
 		env[workload.EnvPersistEndpoint] = workload.PersistEndpoint()
-		if exclude := persistExclude(req.Artifacts); len(exclude) > 0 {
+		if exclude := persistExclude(volumeIn(p), req.Artifacts); len(exclude) > 0 {
 			// Added to what the caller excludes, never in place of it.
 			if own := env[workload.EnvPersistExclude]; own != "" {
 				exclude = append([]string{own}, exclude...)
@@ -239,7 +239,8 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 	}
 	return &workload.ClaimRequest{
 		ClaimID:     req.ID,
-		Command:     cmp.Or(req.Command, p.Command, agentPath),
+		Command:     cmp.Or(req.Command, p.Command, agentIn(p)),
+		WorkDir:     volumeIn(p),
 		Environment: env,
 		Persist:     req.Persist,
 		Artifacts:   req.Artifacts,
@@ -256,12 +257,12 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 // agent captures. The sidecar makes all of it again when it mounts, and a
 // synced mount saves its tree itself, so the agent capturing it too would
 // only make every save and restore carry the mount's whole tree.
-func persistExclude(artifacts []artifact.Artifact) []string {
+func persistExclude(volume string, artifacts []artifact.Artifact) []string {
 	var out []string
 	for _, a := range artifacts {
 		if m, ok := a.(*artifact.Mount); ok {
 			for _, p := range m.Footprint() {
-				out = append(out, strings.TrimPrefix(path.Join(workspacePath, p), "/"))
+				out = append(out, strings.TrimPrefix(path.Join(volume, p), "/"))
 			}
 		}
 	}

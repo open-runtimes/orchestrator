@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -155,7 +156,7 @@ func (p *Proxy) claim(ctx context.Context, req workload.ClaimRequest) error {
 	if err := p.pool.signalShim(ctx, workload.ShimExec{
 		Command:     req.Command,
 		Environment: req.Environment,
-		WorkDir:     p.pool.workspace,
+		WorkDir:     cmp.Or(req.WorkDir, p.pool.workspace),
 	}); err != nil {
 		return err
 	}

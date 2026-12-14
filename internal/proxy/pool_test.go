@@ -156,6 +156,27 @@ func TestPoolClaimSignalsShim(t *testing.T) {
 	}
 }
 
+// A claim names the directory the workload starts in when the workload sees
+// the volume elsewhere than the sidecar does.
+func TestPoolClaimCarriesItsWorkDir(t *testing.T) {
+	cfg := poolConfig(t)
+	execCh := shimReader(t, cfg.Workspace)
+	p := startProxy(t, cfg)
+
+	status := postActivate(t, p, testClaimToken, workload.ClaimRequest{ClaimID: "act-1", Command: "true", WorkDir: "/sandbox", Port: 1})
+	if status != http.StatusOK {
+		t.Fatalf("claim: got %d, want 200", status)
+	}
+	select {
+	case payload := <-execCh:
+		if payload.WorkDir != "/sandbox" {
+			t.Fatalf("shim payload work dir: got %q, want /sandbox", payload.WorkDir)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shim never received the exec payload")
+	}
+}
+
 func TestPoolClaimRace(t *testing.T) {
 	cfg := poolConfig(t)
 	shimReader(t, cfg.Workspace) // the single winner still signals the shim
