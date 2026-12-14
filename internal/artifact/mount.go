@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path"
+	"strings"
 )
 
 // Sync bounds. A floor on the interval keeps a mount from turning into a
@@ -65,11 +66,20 @@ type Mount struct {
 // directories and files the sidecar keeps beside it (the overlay's scratch,
 // a synced mount's restored images and staged uploads). All of it is made
 // again when the mount is, so none of it is the workload's to keep.
+//
+// Only what this mount makes is listed: a workload file that merely shares a
+// name with a sidecar file another kind of mount would keep is the workload's.
 func (a *Mount) Footprint() []string {
 	out := path.Clean(a.Out)
-	paths := []string{out, out + ".scratch"}
-	if a.Sync != "" {
-		paths = append(paths, out+".images", out+".snapshot.erofs", out+".manifest.json", out+".delta.tgz")
+	paths := []string{out}
+	if a.Writable {
+		paths = append(paths, out+".scratch")
+	}
+	switch {
+	case strings.HasSuffix(a.Sync, "/"):
+		paths = append(paths, out+".images", out+".snapshot.erofs", out+".manifest.json")
+	case a.Sync != "":
+		paths = append(paths, out+".delta.tgz")
 	}
 	return paths
 }
