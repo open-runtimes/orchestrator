@@ -250,6 +250,8 @@ What it is not:
 - **Not a filesystem.** Nothing is written through to the destination as it happens; a reader elsewhere sees the last push.
 - **Not fine-grained.** Each push carries the whole delta, which grows with the session. A long-lived workspace that writes a lot is the case this does least well.
 
+A workspace that has no base needs no image: leave out `in` and the writable mount starts as an empty tree, with every session's changes on top of nothing.
+
 A restored tree is made writable to whoever the workload runs as, since the sidecar unpacks it as root and cannot know the image's uid. A destination with nothing at it yet is a first session, not an error; a destination that exists and cannot be read **fails the mount**, so a workspace we merely failed to read is never overwritten by an empty one.
 
 #### Layered sync

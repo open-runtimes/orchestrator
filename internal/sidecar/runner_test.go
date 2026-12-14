@@ -578,6 +578,43 @@ func TestRunner_TarMountMaterializesDirectoryLower(t *testing.T) {
 	}
 }
 
+func TestRunner_SourcelessWritableMountRestsOnEmptyLower(t *testing.T) {
+	workspace := t.TempDir()
+	stale := filepath.Join(workspace, "data", ".lower", "stale")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fake := &fakeMounter{}
+	runner := NewRunner("test-job", workspace, 10, WithMounter(fake))
+	if err := runner.Mount(t.Context(), []artifact.Artifact{&artifact.Mount{ID: "m", Out: "data", Writable: true}}); err != nil {
+		t.Fatalf("Mount() error = %v", err)
+	}
+
+	lower := filepath.Join(workspace, "data", ".lower")
+	entries, err := os.ReadDir(lower)
+	if err != nil {
+		t.Fatalf("read lower: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("lower holds %d entries, want none", len(entries))
+	}
+	if info, err := os.Stat(lower); err != nil || info.Mode().Perm() != 0o777 {
+		t.Fatalf("lower = %v, %v; want mode 777", info, err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if want := filepath.Join("data", ".lower"); len(fake.sources) != 1 || fake.sources[0] != want {
+		t.Fatalf("mount source = %v, want [%s]", fake.sources, want)
+	}
+	if len(fake.opts) != 1 || !fake.opts[0].SourceDir || !fake.opts[0].Writable {
+		t.Fatalf("mount opts = %+v, want directory + writable", fake.opts)
+	}
+}
+
 func TestRunner_InvalidTarMountRemovesPartialLower(t *testing.T) {
 	workspace := t.TempDir()
 	archivePath := filepath.Join(workspace, "broken.tar.gz")
