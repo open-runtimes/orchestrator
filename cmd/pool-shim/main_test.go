@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -116,5 +118,32 @@ func TestRun_PrewarmTakesOverTheFIFO(t *testing.T) {
 func TestExecPrewarm_ReportsAMissingProgram(t *testing.T) {
 	if err := execPrewarm(filepath.Join(t.TempDir(), "missing"), "fifo"); err == nil {
 		t.Error("want an error for a program that does not exist")
+	}
+}
+
+// The workload never sees the API server's address the kubelet writes into
+// every container, nor the shim's own settings, but keeps everything else.
+func TestWorkloadEnv_HidesTheCluster(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
+	t.Setenv("KUBERNETES_SERVICE_PORT_HTTPS", "443")
+	t.Setenv("KUBERNETES_PORT", "tcp://10.0.0.1:443")
+	t.Setenv("KUBERNETES_PORT_443_TCP_ADDR", "10.0.0.1")
+	t.Setenv("KUBERNETES_VERSION", "kept")
+	t.Setenv("SANDBOX_PORT", "3000")
+	t.Setenv(workload.EnvShimFIFOOwner, "65532")
+
+	env := workloadEnv(workload.EnvShimFIFOOwner)
+
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "KUBERNETES_SERVICE_") || strings.HasPrefix(name, "KUBERNETES_PORT") || name == workload.EnvShimFIFOOwner {
+			t.Errorf("workload sees %s", kv)
+		}
+	}
+	for _, want := range []string{"SANDBOX_PORT=3000", "KUBERNETES_VERSION=kept"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("workload lost %s", want)
+		}
 	}
 }

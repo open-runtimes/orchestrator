@@ -91,10 +91,15 @@ func (m *Manager) buildPod(p *pool.Spec, poolID, name, token string) *corev1.Pod
 			RestartPolicy:                 corev1.RestartPolicyNever,
 			TerminationGracePeriodSeconds: gracePeriod(p),
 			AutomountServiceAccountToken:  &autoMount,
-			Tolerations:                   cfg.Tolerations,
-			NodeSelector:                  cfg.NodeSelector,
-			Affinity:                      cfg.Pin.Affinity(p.PlacementKey),
-			SecurityContext:               kube.PodSecurity(cfg.PodSecurityContext),
+			// The namespace's services are no business of a workload, and
+			// their addresses would show in its environment. Not part of the
+			// spec hash: a pod built with them is replaced as it is claimed,
+			// not all at once on upgrade.
+			EnableServiceLinks: new(false),
+			Tolerations:        cfg.Tolerations,
+			NodeSelector:       cfg.NodeSelector,
+			Affinity:           cfg.Pin.Affinity(p.PlacementKey),
+			SecurityContext:    kube.PodSecurity(cfg.PodSecurityContext),
 			Volumes: append([]corev1.Volume{
 				{Name: VolumeWorkspace, VolumeSource: workspaceVolume},
 				{Name: VolumeTmp, EmptyDir: &corev1.EmptyDirVolumeSource{}},

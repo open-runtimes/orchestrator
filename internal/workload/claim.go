@@ -36,6 +36,9 @@ const (
 	// ShimFIFOName is the FIFO (relative to the shared workspace) the shim
 	// blocks on; the sidecar writes one ShimExec JSON line to trigger the exec.
 	ShimFIFOName = ".pool-exec.fifo"
+	// ShimLogName is the shim's own log (relative to the shared workspace),
+	// kept off the workload's output stream.
+	ShimLogName = ".pool-shim.log"
 	// EnvShimFIFOOwner is the uid the shim hands its FIFO to when it runs as
 	// root: the FIFO is 0600, and the sidecar opening its write end runs as
 	// that uid. Unset when both run as the same user.

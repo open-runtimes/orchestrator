@@ -288,12 +288,19 @@ func (c *Config) warmConfig() warm.Config {
 }
 
 // linked reports whether a sandbox's workspace is a link into its volume, at
-// volumePath, rather than the volume itself: a pod that can mount, so the
-// workspace can be one, under a kernel that lets the agent make the link on
-// a writable root.
+// volumePath, rather than the volume itself: any pod under a kernel that lets
+// the agent make the link on a writable root. The volume also holds what the
+// pod runs the sandbox with (the shim, its FIFO and log, the agent), and the
+// link keeps those out of the user's workspace; in a pod that can mount, a
+// mount at the volume's "workspace" also shows at the workspace.
 func linked(p *pool.Spec) bool {
-	return p.Mounts && isolated(p)
+	return isolated(p)
 }
+
+// volumeFiles are what the pod keeps at its volume's root to run the sandbox:
+// the agent, the shim's directory (internal/warm's shimName), its FIFO and its
+// log. They are the pod's, not the sandbox's, so a capture never holds them.
+var volumeFiles = []string{sandbox.AgentName, ".pool", workload.ShimFIFOName, workload.ShimLogName}
 
 // volumeIn is where the workload of a pod of this shape sees its volume.
 func volumeIn(p *pool.Spec) string {

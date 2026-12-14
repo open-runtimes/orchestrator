@@ -57,6 +57,9 @@ func TestBuildPod_Shape(t *testing.T) {
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
 		t.Errorf("restart policy: want Never, got %s", pod.Spec.RestartPolicy)
 	}
+	if pod.Spec.EnableServiceLinks == nil || *pod.Spec.EnableServiceLinks {
+		t.Error("service links must be off, or the namespace's services show in the workload's environment")
+	}
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Error("service account token must not be mounted")
 	}
