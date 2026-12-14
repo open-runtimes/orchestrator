@@ -1080,6 +1080,6 @@ func TestRunner_FailedSourcelessMountGivesTheTargetItsFilesBack(t *testing.T) {
 
 type failingMounter struct{ fakeMounter }
 
-func (f *failingMounter) Mount(string, string, mount.Opts) error {
+func (f *failingMounter) Mount(_, _ string, _ mount.Opts) error {
 	return errors.New("mount refused")
 }
