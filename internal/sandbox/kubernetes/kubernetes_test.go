@@ -861,8 +861,11 @@ func TestLinkedSandbox_WorkspaceLinksIntoTheVolume(t *testing.T) {
 		ID: "sbx", Persist: "s3://b/sbx.tgz",
 		Artifacts: []artifact.Artifact{&artifact.Mount{ID: "ws", Out: "workspace", Writable: true, Sync: "s3://b/ws/"}},
 	})
-	if req.Command != "/sandbox/"+sandbox.AgentName || req.WorkDir != "/sandbox" {
+	if req.Command != "/sandbox/"+sandbox.AgentName || req.WorkDir != "/sandbox/workspace" {
 		t.Errorf("command = %q in %q", req.Command, req.WorkDir)
+	}
+	if req.ArtifactDir != "workspace" {
+		t.Errorf("artifact dir = %q, want the workspace users see", req.ArtifactDir)
 	}
 	if got := strings.Split(req.Environment[workload.EnvPersistExclude], ","); !slices.Contains(got, "sandbox/workspace") {
 		t.Errorf("exclude %v lacks the mount as the agent sees it", got)
@@ -878,8 +881,12 @@ func TestLinkedSandbox_WorkspaceLinksIntoTheVolume(t *testing.T) {
 		if _, ok := wc.WorkloadEnv(p)["SANDBOX_WORKSPACE_TARGET"]; ok {
 			t.Errorf("%s: no link without a mounting, isolated pod", name)
 		}
-		if got := claimRequest(p, &sandbox.Request{ID: "sbx"}); got.Command != agentPath || got.WorkDir != workspacePath {
+		got := claimRequest(p, &sandbox.Request{ID: "sbx"})
+		if got.Command != agentPath || got.WorkDir != workspacePath {
 			t.Errorf("%s: command = %q in %q, want %q in %q", name, got.Command, got.WorkDir, agentPath, workspacePath)
+		}
+		if got.ArtifactDir != "" {
+			t.Errorf("%s: artifact dir = %q, want the volume root", name, got.ArtifactDir)
 		}
 	}
 }

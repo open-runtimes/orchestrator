@@ -240,7 +240,8 @@ func claimRequest(p *pool.Spec, req *sandbox.Request) *workload.ClaimRequest {
 	return &workload.ClaimRequest{
 		ClaimID:     req.ID,
 		Command:     cmp.Or(req.Command, p.Command, agentIn(p)),
-		WorkDir:     volumeIn(p),
+		WorkDir:     workspaceIn(p),
+		ArtifactDir: artifactDir(p),
 		Environment: env,
 		Persist:     req.Persist,
 		Artifacts:   req.Artifacts,
