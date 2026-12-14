@@ -35,7 +35,7 @@ const (
 // it (internal/artifact/registry.go). Jobs are the only plane that runs one.
 type Mount struct {
 	ID       string `json:"id"`
-	In       string `json:"in"`  // Source image or tar archive path in the workspace
+	In       string `json:"in"`  // Source image or tar archive path in the workspace; optional when Writable (an empty lower)
 	Out      string `json:"out"` // Mount point directory (in the workspace)
 	Writable bool   `json:"writable,omitempty"`
 	Size     int    `json:"size,omitempty"` // Overlay tmpfs cap in MiB (writable only; 0 = default)
