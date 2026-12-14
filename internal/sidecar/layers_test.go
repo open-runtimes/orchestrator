@@ -335,3 +335,15 @@ func TestPushLayer_RefusesPastTheLayerLimit(t *testing.T) {
 		t.Fatal("no manifest may be published past the limit")
 	}
 }
+
+// A mount path written with a trailing slash names the same directory, so
+// the files kept beside it must still land beside it, not inside the mount.
+func TestBeside_IgnoresATrailingSlash(t *testing.T) {
+	t.Parallel()
+	m := &artifact.Mount{Out: "work/"}
+	for _, got := range []string{layersDir(m), snapshotPath(m), deltaArchivePath(m)} {
+		if strings.HasPrefix(got, "work/") {
+			t.Errorf("%q is inside the mount", got)
+		}
+	}
+}

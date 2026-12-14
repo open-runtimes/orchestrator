@@ -67,7 +67,7 @@ func (l layerManifest) validate() error {
 // layersDir holds a layered mount's restored images and the manifest they came
 // from, next to the mount like the delta archive: inside it, the overlay would
 // hide them, and a snapshot of the upper would carry them.
-func layersDir(m *artifact.Mount) string { return m.Out + ".images" }
+func layersDir(m *artifact.Mount) string { return beside(m, ".images") }
 
 // restoredManifest is what the session restored. It is kept in the workspace,
 // not in memory, so a sidecar that restarts and adopts the mount still pushes
@@ -81,7 +81,7 @@ func layerPath(m *artifact.Mount, sha string) string {
 }
 
 // snapshotPath is where a push stages the session's layer.
-func snapshotPath(m *artifact.Mount) string { return m.Out + ".snapshot.erofs" }
+func snapshotPath(m *artifact.Mount) string { return beside(m, ".snapshot.erofs") }
 
 // restoreLayers downloads a layered mount's manifest and every layer it names,
 // and returns the layers to stack, newest first, as workspace paths. The upper
@@ -181,7 +181,7 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	if err := next.validate(); err != nil {
 		return fmt.Errorf("push layer: %w", err)
 	}
-	staged := m.Out + ".manifest.json"
+	staged := beside(m, ".manifest.json")
 	defer func() { _ = r.inWorkspace(func(ws *os.Root) error { return ws.Remove(staged) }) }()
 	if err := r.writeManifest(staged, next); err != nil {
 		return fmt.Errorf("push layer: %w", err)

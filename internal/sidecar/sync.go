@@ -271,7 +271,7 @@ func (r *Runner) apply(ctx context.Context, arts ...artifact.Artifact) error {
 // mount rather than inside it — writing it into the overlay would make the
 // archive part of the thing being archived.
 func deltaArchivePath(m *artifact.Mount) string {
-	return m.Out + ".delta.tgz"
+	return beside(m, ".delta.tgz")
 }
 
 // relativeTo expresses path relative to the workspace root, which is what every
@@ -289,4 +289,11 @@ func relativeTo(root, path string) string {
 func isNotFound(err error) bool {
 	var status *artifact.HTTPStatusError
 	return errors.Is(err, os.ErrNotExist) || (errors.As(err, &status) && status.StatusCode == http.StatusNotFound)
+}
+
+// beside names a file next to a mount's directory. Out is cleaned first, as
+// the mount target is: "work/" + ".images" would land inside the mount, where
+// the overlay hides it.
+func beside(m *artifact.Mount, suffix string) string {
+	return filepath.Clean(m.Out) + suffix
 }
