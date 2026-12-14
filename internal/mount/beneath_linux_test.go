@@ -299,10 +299,10 @@ func TestBeneathMountLifecycle(t *testing.T) {
 		must(t, os.MkdirAll(filepath.Join(dir, "d"), 0o755))
 		must(t, os.WriteFile(filepath.Join(dir, "d/new"), []byte("new"), 0o644))
 		must(t, os.WriteFile(filepath.Join(dir, "one.txt"), []byte("second"), 0o644))
-		end("s2", "layers/2.erofs")
+		end("s2", "s2.erofs") // at the top level, beside the mount, as the sidecar stages it
 
 		// Session 3 mounts both layers, newest first.
-		dir = session("s3", "layers/2.erofs", "layers/1.erofs")
+		dir = session("s3", "s2.erofs", "layers/1.erofs")
 		assertContent(t, filepath.Join(dir, "one.txt"), "second")
 		assertContent(t, filepath.Join(dir, "d/new"), "new")
 		assertContent(t, filepath.Join(dir, "link"), "second")

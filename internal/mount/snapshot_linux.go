@@ -57,7 +57,9 @@ func (b Beneath) Snapshot(target, out string) (err error) {
 	}
 	defer upper.Close()
 
-	parent, err := root.MkdirAll(filepath.Dir(out), 0o755)
+	// Not root.MkdirAll: out may sit at the top of the workspace, whose
+	// parent is the root itself.
+	parent, err := MkdirAllAt(root.dir, filepath.Dir(out), 0o755)
 	if err != nil {
 		return err
 	}
