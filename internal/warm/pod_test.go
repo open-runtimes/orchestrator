@@ -571,3 +571,48 @@ func TestBuildPod_OperatorPodSecurity(t *testing.T) {
 		t.Error("with no pod security set the hash changed, so an upgrade would replace every warm pod")
 	}
 }
+
+// A consumer can have the workload see the volume elsewhere. The workload
+// container alone moves: its shim, working directory and mount follow, and the
+// shim is told where its FIFO is. Every other container keeps the workspace.
+func TestBuildPod_WorkloadVolume(t *testing.T) {
+	t.Parallel()
+	builder := testBuilder(t, func(c *Config) {
+		c.WorkloadVolume = func(*pool.Spec) string { return "/sandbox" }
+	})
+	pod := builder.buildPod(mapperPool(), "std", "pool-std-aabbc", "tok")
+	worker := containerNamed(t, pod, ContainerWorkload)
+	if want := []string{"/sandbox/" + shimName}; !slices.Equal(worker.Command, want) {
+		t.Errorf("command = %v, want %v", worker.Command, want)
+	}
+	if worker.WorkingDir != "/sandbox" {
+		t.Errorf("working dir = %q, want /sandbox", worker.WorkingDir)
+	}
+	if worker.VolumeMounts[0].Name != VolumeWorkspace || worker.VolumeMounts[0].MountPath != "/sandbox" {
+		t.Errorf("workspace volume mount = %+v, want it at /sandbox", worker.VolumeMounts[0])
+	}
+	if !slices.Contains(worker.Env, corev1.EnvVar{Name: envSharedVolume, Value: "/sandbox"}) {
+		t.Errorf("want %s=/sandbox in %v", envSharedVolume, worker.Env)
+	}
+	for _, c := range pod.Spec.InitContainers {
+		for _, m := range c.VolumeMounts {
+			if m.Name == VolumeWorkspace && m.MountPath != workspacePath {
+				t.Errorf("container %s mounts the volume at %s, want %s", c.Name, m.MountPath, workspacePath)
+			}
+		}
+	}
+
+	plain := containerNamed(t, testBuilder(t).buildPod(mapperPool(), "std", "pool-std-aabbc", "tok"), ContainerWorkload)
+	if plain.WorkingDir != workspacePath || plain.Command[0] != shimPath {
+		t.Errorf("without a consumer volume: dir %q, command %v", plain.WorkingDir, plain.Command)
+	}
+	for _, e := range plain.Env {
+		if e.Name == envSharedVolume {
+			t.Errorf("the shim's default needs no %s", e.Name)
+		}
+	}
+	moved := Config{WorkloadVolume: func(*pool.Spec) string { return "/sandbox" }}
+	if poolSpecHash(mapperPool(), moved) == poolSpecHash(mapperPool(), Config{}) {
+		t.Error("the hash must cover where the workload sees the volume")
+	}
+}
