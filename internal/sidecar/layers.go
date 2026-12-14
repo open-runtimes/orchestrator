@@ -41,7 +41,21 @@ type layerManifest struct {
 	Layers []string `json:"layers"` // sha256 of each layer, oldest first
 }
 
+// maxLayers is how many layers a manifest may name: mount.MaxMounts less the
+// three entries the writable mount itself takes. A manifest past it could not
+// be mounted, so a push that would publish one fails instead, and the workspace
+// keeps the last manifest a resume can stack.
+const maxLayers = 64 - 3
+
 func (l layerManifest) validate() error {
+	// Absent or null is not an empty list: reading it as one would restore
+	// nothing, and the next push would drop every earlier session.
+	if l.Layers == nil {
+		return errors.New("manifest names no layers array")
+	}
+	if len(l.Layers) > maxLayers {
+		return fmt.Errorf("manifest names %d layers, more than the %d a mount can stack", len(l.Layers), maxLayers)
+	}
 	for _, sha := range l.Layers {
 		if len(sha) != sha256.Size*2 || strings.Trim(sha, "0123456789abcdef") != "" {
 			return fmt.Errorf("manifest names an invalid layer %q", sha)
@@ -164,6 +178,9 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	}
 
 	next := layerManifest{Layers: append(slices.Clone(restored.Layers), sha)}
+	if err := next.validate(); err != nil {
+		return fmt.Errorf("push layer: %w", err)
+	}
 	staged := m.Out + ".manifest.json"
 	defer func() { _ = r.inWorkspace(func(ws *os.Root) error { return ws.Remove(staged) }) }()
 	if err := r.writeManifest(staged, next); err != nil {

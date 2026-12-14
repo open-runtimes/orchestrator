@@ -288,3 +288,50 @@ func TestRestoreLayers_RejectsAnInvalidManifest(t *testing.T) {
 		t.Fatalf("an invalid manifest must fail the restore, got %v", err)
 	}
 }
+
+// A manifest without a layers array is not an empty one: restoring it as
+// empty would let the next push drop every earlier session.
+func TestRestoreLayers_RejectsAManifestWithoutLayers(t *testing.T) {
+	t.Parallel()
+	for _, body := range []string{`null`, `{}`, `{"layers":null}`} {
+		store := newObjectStore(t)
+		store.put("/ws/manifest.json", []byte(body))
+		r, _ := layeredRunner(t, t.TempDir())
+		m := &artifact.Mount{ID: "tree", Out: "work", Writable: true, Sync: store.url + "/ws/"}
+		if _, err := r.restoreLayers(t.Context(), m); err == nil {
+			t.Errorf("%s: restored as an empty workspace", body)
+		}
+	}
+}
+
+// A push that would name more layers than a mount can stack fails, so the
+// published manifest stays one the next session can resume.
+func TestPushLayer_RefusesPastTheLayerLimit(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	store := newObjectStore(t)
+	r, _ := layeredRunner(t, ws)
+	m := &artifact.Mount{ID: "tree", Out: "work", Writable: true, Sync: store.url + "/ws/"}
+	full := layerManifest{Layers: make([]string, maxLayers)}
+	for i := range full.Layers {
+		full.Layers[i] = hexSHA([]byte{byte(i)})
+	}
+	upper := mount.UpperDir(filepath.Join(ws, "work"))
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, layersDir(m)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeManifest(restoredManifest(m), full); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(upper, "a.txt"), "x")
+
+	if err := r.pushDelta(t.Context(), m); err == nil || !strings.Contains(err.Error(), "can stack") {
+		t.Fatalf("push past the limit: %v", err)
+	}
+	if store.writes("/ws/manifest.json") != 0 {
+		t.Fatal("no manifest may be published past the limit")
+	}
+}
