@@ -37,9 +37,10 @@ type Proxy struct {
 	waiters  atomic.Int64  // requests queued for a slot
 	inFlight atomic.Int64  // requests currently being proxied
 	// writing counts the proxied requests that may change the workload's
-	// state: every method but GET, HEAD and OPTIONS. A save waits for these
-	// alone, since a reader (a followed output stream, a long poll, a
-	// websocket) can stay open for as long as its client does.
+	// state: every method but GET, HEAD and OPTIONS, and every upgrade (a
+	// websocket terminal writes through its tunnel). A save waits for these
+	// alone, since a reader (a followed output stream, a long poll) can stay
+	// open for as long as its client does.
 	writing  atomic.Int64
 	requests atomic.Int64 // cumulative accepted requests — the scrape-based idle signal
 	draining atomic.Bool
@@ -360,7 +361,7 @@ func (p *Proxy) handleData(w http.ResponseWriter, r *http.Request) {
 
 	p.accumulate(1)
 	defer p.accumulate(-1)
-	if !reads(r.Method) {
+	if !reads(r) {
 		p.writing.Add(1)
 		defer p.writing.Add(-1)
 	}
@@ -416,10 +417,14 @@ func (p *Proxy) acquire(ctx context.Context) (func(), bool) {
 
 func (p *Proxy) releaseSlot() { <-p.sem }
 
-// reads reports whether a request method only reads, by HTTP's safe-method
-// contract.
-func reads(method string) bool {
-	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+// reads reports whether a request only reads: a safe method, by HTTP's
+// contract, that asks for no upgrade. An upgraded connection is a tunnel both
+// ways, whatever method opened it.
+func reads(r *http.Request) bool {
+	if r.Header.Get("Upgrade") != "" {
+		return false
+	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
 }
 
 // writeProxyError maps transport failures: request deadline → 504, everything

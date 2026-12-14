@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"orchestrator/internal/artifact"
@@ -319,5 +321,47 @@ func TestPersistSaveWaitsForAWriteInFlight(t *testing.T) {
 	savedAt := time.Now()
 	if finished := <-wrote; finished.After(savedAt) {
 		t.Fatalf("save answered at %v, before the write finished at %v", savedAt, finished)
+	}
+}
+
+// An upgraded connection counts as a write: a websocket terminal opens with a
+// GET, then writes through its tunnel for as long as it stays open.
+func TestPersistSaveCountsAnUpgradeAsAWrite(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		_ = rw.Flush()
+		<-release
+	}))
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	waitReady(t, p)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", p.DataAddr())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if _, err := io.WriteString(conn, "GET /terminal HTTP/1.1\r\nHost: sandbox\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); err != nil {
+		t.Fatalf("write handshake: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read handshake: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("handshake: got %d, want 101", resp.StatusCode)
+	}
+
+	// Test for SUCCESS: the open tunnel is counted, so a save waits for it.
+	if got := p.writing.Load(); got != 1 {
+		t.Fatalf("writes in flight: got %d, want 1", got)
 	}
 }
