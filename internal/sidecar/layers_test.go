@@ -347,3 +347,36 @@ func TestBeside_IgnoresATrailingSlash(t *testing.T) {
 		}
 	}
 }
+
+// Sibling mounts share the workspace's mount limit, so the cap shrinks with
+// them: a manifest the next resume could not mount beside them is refused.
+func TestPushLayer_LeavesRoomForSiblingMounts(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	store := newObjectStore(t)
+	r, _ := layeredRunner(t, ws)
+	r.mounted = []string{"work", "other"}
+	m := &artifact.Mount{ID: "tree", Out: "work", Writable: true, Sync: store.url + "/ws/"}
+	full := layerManifest{Layers: make([]string, maxLayers-3)} // fits alone, one too many beside "other"
+	for i := range full.Layers {
+		full.Layers[i] = hexSHA([]byte{byte(i)})
+	}
+	upper := mount.UpperDir(filepath.Join(ws, "work"))
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(ws, layersDir(m)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeManifest(restoredManifest(m), full); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(upper, "a.txt"), "x")
+
+	if err := r.pushDelta(t.Context(), m); err == nil || !strings.Contains(err.Error(), "leave room") {
+		t.Fatalf("push past the shared limit: %v", err)
+	}
+	if store.writes("/ws/manifest.json") != 0 {
+		t.Fatal("no manifest may be published past the shared limit")
+	}
+}

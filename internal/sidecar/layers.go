@@ -181,6 +181,13 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	if err := next.validate(); err != nil {
 		return fmt.Errorf("push layer: %w", err)
 	}
+	// The workspace's other mounts share its mount limit, so a manifest that
+	// fits alone may not fit beside them. Count each at a writable mount's
+	// three entries, the most one takes.
+	if room := maxLayers - 3*(len(r.mounted)-1); len(r.mounted) > 1 && len(next.Layers) > room {
+		return fmt.Errorf("push layer: manifest would name %d layers, more than the %d this workspace's mounts leave room for",
+			len(next.Layers), room)
+	}
 	staged := beside(m, ".manifest.json")
 	defer func() { _ = r.inWorkspace(func(ws *os.Root) error { return ws.Remove(staged) }) }()
 	if err := r.writeManifest(staged, next); err != nil {
