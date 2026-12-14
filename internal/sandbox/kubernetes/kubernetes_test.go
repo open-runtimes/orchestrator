@@ -143,7 +143,7 @@ func warmPodFixture(o *Orchestrator, poolID, name, ip string) *corev1.Pod {
 		Name:        name,
 		Namespace:   testNS,
 		Labels:      map[string]string{warm.LabelManagedBy: ManagedByValue, LabelPoolID: poolID},
-		Annotations: map[string]string{},
+		Annotations: o.warm.PoolAnnotations(poolID),
 		Status: corev1.PodStatus{
 			Phase: corev1.PodRunning,
 			PodIP: ip,

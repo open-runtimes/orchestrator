@@ -56,6 +56,16 @@ func (m *Manager) PoolLabels(poolID string) map[string]string {
 	}
 }
 
+// PoolAnnotations are what a warm pod of a declared pool is built with: the
+// hash of the spec it came from, without which it is never claimed.
+func (m *Manager) PoolAnnotations(poolID string) map[string]string {
+	annotations := map[string]string{}
+	if p := m.byID[poolID]; p != nil {
+		annotations[annotationPoolSpecHash] = poolSpecHash(&p.Spec, m.cfg)
+	}
+	return annotations
+}
+
 // buildPod maps a pod shape onto one warm pod, named {prefix}-{id}-{suffix} (the
 // name is chosen by the caller — the claim token derives from it). All
 // containers share an emptyDir workspace:

@@ -530,12 +530,12 @@ func (m *Manager) Claimable(pod *corev1.Pod) bool {
 }
 
 // stale reports whether a pod was built from another spec than its pool's
-// current one, given as its hash. The reconcile replaces such a pod, and until
+// current one, given as its hash, or carries no hash at all. The reconcile replaces such a pod, and until
 // it does the pod is never handed to a claim: it may lack what every pod now
 // gets, such as service links turned off or a newer shim.
 func stale(pod *corev1.Pod, hash string) bool {
 	built, ok := pod.Annotations[annotationPoolSpecHash]
-	return ok && built != hash
+	return !ok || built != hash
 }
 
 // sleep waits one poll interval, aborting with the context.
