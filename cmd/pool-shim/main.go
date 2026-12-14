@@ -124,6 +124,11 @@ func run(workspace string) error {
 		env = append(env, k+"="+v)
 	}
 	if payload.WorkDir != "" {
+		// The directory may be one the workload makes for itself, such as a
+		// sandbox workspace inside its volume that no mount has created yet.
+		if err := os.MkdirAll(payload.WorkDir, 0o755); err != nil {
+			return err
+		}
 		if err := os.Chdir(payload.WorkDir); err != nil {
 			return err
 		}

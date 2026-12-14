@@ -863,8 +863,11 @@ func TestLinkedSandbox_WorkspaceLinksIntoTheVolume(t *testing.T) {
 			t.Errorf("%s: prewarm = %q", name, got)
 		}
 		req := claimRequest(p, &sandbox.Request{ID: "sbx", Persist: "s3://b/sbx.tgz"})
-		if req.Command != "/sandbox/"+sandbox.AgentName || req.WorkDir != "/sandbox" {
+		if req.Command != "/sandbox/"+sandbox.AgentName || req.WorkDir != "/sandbox/workspace" {
 			t.Errorf("%s: command = %q in %q", name, req.Command, req.WorkDir)
+		}
+		if req.ArtifactDir != "workspace" {
+			t.Errorf("%s: artifact dir = %q, want the workspace users see", name, req.ArtifactDir)
 		}
 		exclude := strings.Split(req.Environment[workload.EnvPersistExclude], ",")
 		for _, file := range []string{sandbox.AgentName, ".pool", workload.ShimFIFOName, workload.ShimLogName} {
@@ -894,7 +897,11 @@ func TestLinkedSandbox_WorkspaceLinksIntoTheVolume(t *testing.T) {
 	if _, ok := wc.WorkloadEnv(runc)["SANDBOX_WORKSPACE_TARGET"]; ok {
 		t.Error("runc: no link on a read-only root")
 	}
-	if got := claimRequest(runc, &sandbox.Request{ID: "sbx"}); got.Command != agentPath || got.WorkDir != workspacePath {
+	got := claimRequest(runc, &sandbox.Request{ID: "sbx"})
+	if got.Command != agentPath || got.WorkDir != workspacePath {
 		t.Errorf("runc: command = %q in %q, want %q in %q", got.Command, got.WorkDir, agentPath, workspacePath)
+	}
+	if got.ArtifactDir != "" {
+		t.Errorf("runc: artifact dir = %q, want the volume root", got.ArtifactDir)
 	}
 }

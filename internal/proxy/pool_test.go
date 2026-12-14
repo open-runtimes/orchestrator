@@ -177,6 +177,33 @@ func TestPoolClaimCarriesItsWorkDir(t *testing.T) {
 	}
 }
 
+func TestPoolClaimResolvesArtifactsInItsArtifactDir(t *testing.T) {
+	cfg := poolConfig(t)
+	shimReader(t, cfg.Workspace)
+	p := startProxy(t, cfg)
+
+	status := postActivate(t, p, testClaimToken, workload.ClaimRequest{
+		ClaimID: "act-1", Command: "true", Port: 1, ArtifactDir: "workspace",
+		Artifacts: artifact.Set{&artifact.Write{ID: "readme", In: "hi", Out: "README.md"}},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("claim: got %d, want 200", status)
+	}
+	if got, err := os.ReadFile(filepath.Join(cfg.Workspace, "workspace", "README.md")); err != nil || string(got) != "hi" {
+		t.Fatalf("README.md in the artifact dir = %q, %v", got, err)
+	}
+}
+
+func TestPoolClaimRefusesAnArtifactDirOutsideTheWorkspace(t *testing.T) {
+	cfg := poolConfig(t)
+	p := startProxy(t, cfg)
+
+	status := postActivate(t, p, testClaimToken, workload.ClaimRequest{ClaimID: "act-1", Command: "true", Port: 1, ArtifactDir: "../elsewhere"})
+	if status == http.StatusOK {
+		t.Fatal("claim with an artifact dir outside the workspace succeeded")
+	}
+}
+
 func TestPoolClaimRace(t *testing.T) {
 	cfg := poolConfig(t)
 	shimReader(t, cfg.Workspace) // the single winner still signals the shim

@@ -34,7 +34,8 @@ const (
 	// the sidecar makes there shows through at the workspace, which a mount
 	// on the volume's root would not under gVisor.
 	volumePath      = "/sandbox"
-	workspaceTarget = volumePath + "/workspace"
+	workspaceDir    = "workspace"
+	workspaceTarget = volumePath + "/" + workspaceDir
 	// homePath is HOME for the workload: writable, and outside the workspace
 	// so caches and dotfiles do not land among the user's files.
 	homePath = "/tmp"
@@ -308,6 +309,24 @@ func volumeIn(p *pool.Spec) string {
 		return volumePath
 	}
 	return workspacePath
+}
+
+// workspaceIn is the workspace the workload's user sees, by the path its
+// command starts in: the link's target in a linked pod, the volume otherwise.
+func workspaceIn(p *pool.Spec) string {
+	if linked(p) {
+		return workspaceTarget
+	}
+	return workspacePath
+}
+
+// artifactDir is where a claim's artifact paths resolve in the volume: the
+// workspace users see, which in a linked pod is a directory of it.
+func artifactDir(p *pool.Spec) string {
+	if linked(p) {
+		return workspaceDir
+	}
+	return ""
 }
 
 // agentIn is the agent's path in the workload of a pod of this shape.

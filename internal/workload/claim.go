@@ -66,7 +66,12 @@ type ClaimRequest struct {
 	// WorkDir is where the command starts, as the workload container sees
 	// it. Empty is the workspace as the sidecar sees it, which is the same
 	// path unless the workload mounts the volume elsewhere.
-	WorkDir                   string       `json:"workDir,omitempty"`
+	WorkDir string `json:"workDir,omitempty"`
+	// ArtifactDir is the directory of the workspace, relative to it, that
+	// the claim's artifact paths resolve in; empty is the workspace itself.
+	// A mount's out stays relative to the workspace, so a mount can be this
+	// directory.
+	ArtifactDir               string       `json:"artifactDir,omitempty"`
 	Artifacts                 artifact.Set `json:"artifacts,omitempty"`
 	Port                      int          `json:"port"` // the container port the claim serves — the proxy target + readiness subject
 	Concurrency               int          `json:"concurrency,omitempty"`
