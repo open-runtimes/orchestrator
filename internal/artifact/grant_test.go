@@ -41,6 +41,14 @@ func TestGrantsFor(t *testing.T) {
 	if g["GET s3://b/delta.tgz"] == g["PUT s3://b/delta.tgz"] {
 		t.Error("a read grant must not also be the write grant")
 	}
+	// A layered sync reads and writes a manifest and layers under its prefix.
+	layered := GrantsFor([]Artifact{&Mount{ID: "m", Sync: "s3://b/ws/42/"}}, profiles)
+	for _, method := range []string{"GET", "PUT"} {
+		want, _ := grant(profiles, prefixScope, method, "s3://b/ws/42/")
+		if layered[method+" s3://b/ws/42/"] != want {
+			t.Errorf("%s grant for a layered sync must cover the prefix", method)
+		}
+	}
 	if GrantsFor([]Artifact{&Download{In: "https://x/y"}}, profiles) != nil {
 		t.Error("no s3 transfers must give no grants")
 	}
@@ -298,9 +306,9 @@ func TestPresignHandler_PrefixGrant(t *testing.T) {
 	}
 
 	// A grant for one object whose key ends in "/" stays a grant for that object.
-	object := GrantsFor([]Artifact{&Mount{ID: "m", Sync: "s3://b/site/"}}, profiles)
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		claimed := presignRequest{Method: method, URL: "s3://b/site/index.html", Grant: object[method+" s3://b/site/"], Prefix: "s3://b/site/"}
+		object, _ := grant(profiles, objectScope, method, "s3://b/site/")
+		claimed := presignRequest{Method: method, URL: "s3://b/site/index.html", Grant: object, Prefix: "s3://b/site/"}
 		if code := redeemRequest(t, h, claimed).Code; code != http.StatusForbidden {
 			t.Errorf("object grant (%s) redeemed as a prefix: status %d, want 403", method, code)
 		}

@@ -156,6 +156,9 @@ func (r *Runner) restoreDelta(ctx context.Context, m *artifact.Mount) error {
 // that is correct; a long session re-uploads a growing archive, and per-file
 // sync is the answer when that becomes the cost that matters.
 func (r *Runner) pushDelta(ctx context.Context, m *artifact.Mount) error {
+	if layered(m) {
+		return r.pushLayer(ctx, m)
+	}
 	upper := mount.UpperDir(filepath.Join(r.sharedVolumePath, m.Out))
 	if _, err := os.Stat(upper); err != nil {
 		return nil // nothing mounted, nothing to push

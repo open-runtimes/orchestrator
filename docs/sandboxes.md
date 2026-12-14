@@ -252,6 +252,19 @@ What it is not:
 
 A restored tree is made writable to whoever the workload runs as, since the sidecar unpacks it as root and cannot know the image's uid. A destination with nothing at it yet is a first session, not an error; a destination that exists and cannot be read **fails the mount**, so a workspace we merely failed to read is never overwritten by an empty one.
 
+#### Layered sync
+
+A `sync` destination that ends in `/` keeps each session as a **layer** instead of one archive:
+
+```text
+s3://acme/workspaces/user-42/manifest.json            {"layers": ["<sha256>", ...]}, oldest first
+s3://acme/workspaces/user-42/layers/<sha256>.erofs    one session's upper layer
+```
+
+A push snapshots the upper layer into an erofs image (on the node, through the mount agent, which can read the overlay's opaque-directory markers), uploads it, and then rewrites the manifest to the layers the session restored plus its own; the manifest is written last, so a push cut short leaves the previous one whole. A resume downloads the manifest and its layers and stacks them in the overlay above the image, newest on top. Nothing is unpacked, so resuming a workspace of a hundred thousand files costs a download and a loop mount per layer. Deletions travel as overlay whiteouts, so a file removed in one session stays removed above the layers that had it.
+
+Layers a manifest no longer names (each push replaces its session's layer) are left for the bucket's lifecycle rules to expire. Layers are capped by the overlay's lower limit, so the number of sessions a workspace can stack is bounded until layers are squashed.
+
 `sync` requires `writable` — there is nothing to sync from a read-only mount — and works the same way for [pooled revisions](pools.md), directly created [deployment revisions](deployments.md#the-request-spec), and [jobs](jobs.md#mount-artifact).
 
 ## Ports
