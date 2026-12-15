@@ -321,6 +321,51 @@ func TestStopSync_FlushesOnTheWayOut(t *testing.T) {
 	r.StopSync(ctx)
 }
 
+// A stop flushes the workspace while the workload still runs, so the push at
+// teardown finds nothing new; a flush that cannot upload reports it, so the
+// stop keeps the pod.
+func TestFlush_PushesNowAndLeavesTeardownNothing(t *testing.T) {
+	t.Parallel()
+	ws := t.TempDir()
+	store := newObjectStore(t)
+	upper := mount.UpperDir(filepath.Join(ws, "work"))
+	if err := os.MkdirAll(upper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewRunner("t", ws, 30)
+	m := &artifact.Mount{ID: "tree", Out: "work", Writable: true, Sync: store.url + "/delta.tgz",
+		SyncIntervalSeconds: 3600} // long enough that no tick runs
+	r.startSync(m)
+	write(t, filepath.Join(upper, "saved.txt"), "written before the stop")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	// Test for FAILURE
+	store.mu.Lock()
+	store.fail = true
+	store.mu.Unlock()
+	if err := r.Flush(ctx); err == nil {
+		t.Fatal("a flush that could not upload must fail")
+	}
+	store.mu.Lock()
+	store.fail = false
+	store.mu.Unlock()
+
+	// Test for SUCCESS
+	if err := r.Flush(ctx); err != nil {
+		t.Fatalf("flush: %v", err)
+	}
+	if got := store.writes("/delta.tgz"); got != 1 {
+		t.Fatalf("flush uploaded %d times, want 1", got)
+	}
+	r.StopSync(ctx)
+	if got := store.writes("/delta.tgz"); got != 1 {
+		t.Fatalf("teardown after a flush uploaded again: %d uploads, want 1", got)
+	}
+}
+
 func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
