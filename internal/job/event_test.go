@@ -116,3 +116,18 @@ func TestBuildArtifactEventOmitsAbsentOptionalFields(t *testing.T) {
 		t.Errorf("jobId = %v, want job-1", data["jobId"])
 	}
 }
+
+// exit and complete happen once per job, so their ids are stable: the same
+// event sent twice (a takeover re-sending what the previous leader may have
+// delivered) carries the same id and a consumer can drop the repeat.
+func TestTerminalEventIDsAreStable(t *testing.T) {
+	if a, b := ExitEvent("job-1", nil, 0, "", "alpine", 1), ExitEvent("job-1", nil, 0, "", "alpine", 1); a.ID != b.ID || a.ID != "job-1-exit" {
+		t.Errorf("exit ids = %q, %q, want both job-1-exit", a.ID, b.ID)
+	}
+	if a, b := CompleteEvent("job-1", nil), CompleteEvent("job-1", nil); a.ID != b.ID || a.ID != "job-1-complete" {
+		t.Errorf("complete ids = %q, %q, want both job-1-complete", a.ID, b.ID)
+	}
+	if ExitEvent("job-1", nil, 0, "", "alpine", 1).ID == ExitEvent("job-2", nil, 0, "", "alpine", 1).ID {
+		t.Error("exit ids of different jobs collide")
+	}
+}

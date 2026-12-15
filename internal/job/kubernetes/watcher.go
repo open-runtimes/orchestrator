@@ -327,23 +327,42 @@ func (t *jobTracker) applyPodStateLocked(ctx context.Context, pod *corev1.Pod) b
 	}
 
 	// A Pod first observed with the worker already terminated is one of two
-	// indistinguishable-by-status cases: created before this leadership term
-	// (the previous leader emitted its callbacks — suppress, or failover
-	// would double-fire), or created during this term by a fast job whose
-	// running state the informer never surfaced (nobody emitted — synthesize
-	// Started here and fall through so the normal exit/complete path fires,
-	// with a faithful start time from the terminal container status).
+	// cases: created during this term by a fast job whose running state the
+	// informer never surfaced (nobody emitted — synthesize Started below and
+	// fall through so the normal exit/complete path fires, with a faithful
+	// start time from the terminal container status), or created before this
+	// leadership term.
+	//
+	// In the second case the previous leader may or may not have emitted: it
+	// can die between the worker exiting and its callbacks leaving the
+	// in-memory dispatcher. Nothing in the pod says which, so a terminal
+	// signal that happened close enough to the handover to have been lost
+	// with it is sent again, without Started (the consumer saw the job
+	// start, or will learn it from the exit). Terminal events carry a stable
+	// id, so a consumer that already applied one can drop the repeat. Older
+	// ones are taken as delivered — replaying every retained pod on each
+	// takeover would only repeat history.
 	if !t.state.isStarted && worker.State.Terminated != nil {
 		if !pod.CreationTimestamp.After(t.watcher.termStart) {
 			t.state.isStarted = true
-			t.state.isExited = true
-			return isPodTerminal(pod)
+			t.state.startTime = worker.State.Terminated.StartedAt.Time
+			if !t.watcher.mayBeUnreported(worker.State.Terminated.FinishedAt.Time) {
+				t.state.isExited = true
+				if isPodTerminal(pod) && !t.watcher.mayBeUnreported(podFinishedAt(pod)) {
+					return true
+				}
+			}
+			if !t.state.isExited || isPodTerminal(pod) {
+				t.logger.Info("Re-sending terminal callbacks from before this leadership term")
+			}
 		}
-		t.state.isStarted = true
-		t.state.startTime = worker.State.Terminated.StartedAt.Time
-		t.logger.Info("Worker started (first observed already terminated)")
-		t.emit(job.Started{})
-		t.startLogsLocked(ctx, pod.Name)
+		if !t.state.isStarted {
+			t.state.isStarted = true
+			t.state.startTime = worker.State.Terminated.StartedAt.Time
+			t.logger.Info("Worker started (first observed already terminated)")
+			t.emit(job.Started{})
+			t.startLogsLocked(ctx, pod.Name)
+		}
 	}
 
 	if t.state.isStarted && !t.state.isExited && worker.State.Terminated != nil {
@@ -413,6 +432,37 @@ func initFailureReason(pod *corev1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// takeoverReplay bounds how long before a leadership term began a job may have
+// finished and still have its terminal callbacks re-sent. A lost callback was
+// still in the old leader's dispatcher when it died, and the dispatcher keeps
+// one at most a few minutes (retries, then requeues behind the circuit
+// breaker's 30s cooldown); the lease handover adds seconds. Ten minutes covers
+// both with room to spare, while keeping a takeover from replaying the whole
+// retention window.
+const takeoverReplay = 10 * time.Minute
+
+// mayBeUnreported reports whether a terminal signal at finishedAt may have been
+// lost with the previous leader. An unknown time is treated as lost: a repeat
+// costs a consumer a no-op, a loss costs it a job that never completes.
+func (w *k8sLifecycleWatcher) mayBeUnreported(finishedAt time.Time) bool {
+	return finishedAt.IsZero() || finishedAt.After(w.termStart.Add(-takeoverReplay))
+}
+
+// podFinishedAt is when the pod's last container stopped, as kubelet recorded
+// it — for a terminal job pod, the native sidecar finishing post-job
+// artifacts. Zero when no container has a recorded exit.
+func podFinishedAt(pod *corev1.Pod) time.Time {
+	var finishedAt time.Time
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for i := range statuses {
+			if term := statuses[i].State.Terminated; term != nil && term.FinishedAt.After(finishedAt) {
+				finishedAt = term.FinishedAt.Time
+			}
+		}
+	}
+	return finishedAt
 }
 
 // isPodTerminal reports whether every container in the pod has stopped —

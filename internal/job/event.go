@@ -91,13 +91,21 @@ func newEvent(jobID, eventType string, data any) *cloudevent.Event {
 	return cloudevent.New(eventType, eventSource, jobID, id, data)
 }
 
+// newTerminalEvent is newEvent for the events a job emits once: exit and
+// complete. Their id names the job and the event rather than the moment, so
+// the same event re-sent (after a leadership handover, when the previous
+// leader may already have delivered it) can be recognised as a repeat.
+func newTerminalEvent(jobID, eventType, suffix string, data any) *cloudevent.Event {
+	return cloudevent.New(eventType, eventSource, jobID, jobID+"-"+suffix, data)
+}
+
 func StartEvent(jobID string, meta map[string]string) *cloudevent.Event {
 	return newEvent(jobID, CallbackTypeStart, StartData{JobID: jobID, Meta: meta})
 }
 
 // CompleteEvent is emitted after post-job artifacts have been processed.
 func CompleteEvent(jobID string, meta map[string]string) *cloudevent.Event {
-	return newEvent(jobID, CallbackTypeComplete, CompleteData{JobID: jobID, Meta: meta})
+	return newTerminalEvent(jobID, CallbackTypeComplete, "complete", CompleteData{JobID: jobID, Meta: meta})
 }
 
 func LogEvent(jobID string, meta map[string]string, lines []string, stream string) *cloudevent.Event {
@@ -154,5 +162,5 @@ func ExitEvent(jobID string, meta map[string]string, exitCode int, reason, image
 		f := callback.Fail(string(code), message)
 		data.Error = &f
 	}
-	return newEvent(jobID, CallbackTypeExit, data)
+	return newTerminalEvent(jobID, CallbackTypeExit, "exit", data)
 }
