@@ -352,3 +352,26 @@ func TestSidecarHostConfig_FileAccessOnly(t *testing.T) {
 		t.Error("sidecar of a mount job must be privileged to loop-mount")
 	}
 }
+
+// A job's run is its sidecar container, so the config rebuilt from container
+// state after a service restart names the same run as the one built when the
+// job was submitted: a terminal event re-sent after the restart keeps its id.
+// A resubmitted job id gets a new sidecar and so ids of its own.
+func TestWatchConfigRunIsTheSidecar(t *testing.T) {
+	sidecar := "4f2a9c1e7b3d5a6f8e0c2b4d6a8f0e1c3b5d7a9f1e3c5b7d9a0f2e4c6b8d0a1f"
+	req := &job.Request{ID: "job-1", Image: "alpine:latest"}
+
+	submitted := watchConfigFromRequest(req, dockerHandle{sidecarContainerID: sidecar})
+	resumed := watchConfigFromState(containerState{jobID: "job-1"}, dockerHandle{sidecarContainerID: sidecar})
+	rerun := watchConfigFromRequest(req, dockerHandle{sidecarContainerID: "9d8c7b6a5f4e" + sidecar[12:]})
+
+	if submitted.run() != "4f2a9c1e7b3d" || resumed.run() != submitted.run() {
+		t.Errorf("run = %q submitted, %q resumed, want both the short sidecar id 4f2a9c1e7b3d", submitted.run(), resumed.run())
+	}
+	if rerun.run() == submitted.run() {
+		t.Errorf("a rerun with a new sidecar has the first run's id %q", rerun.run())
+	}
+	if got := (&watchConfig{sidecarID: "abc"}).run(); got != "abc" {
+		t.Errorf("run of a short sidecar id = %q, want it whole", got)
+	}
+}
