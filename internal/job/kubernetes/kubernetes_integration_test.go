@@ -841,10 +841,16 @@ func TestIntegration_PreparationFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, emitter, teardown := setup(t)
-			events := make(chan *job.CallbackEnvelope, 8)
-			emitter.Register(func(e *job.CallbackEnvelope) { events <- e })
-			defer teardown()
 			id := fmt.Sprintf("setup-fail-%d", time.Now().UnixNano())
+			// Only this job's events: a new watcher re-sends the terminal
+			// callbacks of jobs earlier tests finished moments ago.
+			events := make(chan *job.CallbackEnvelope, 8)
+			emitter.Register(func(e *job.CallbackEnvelope) {
+				if e.Payload.Subject == id {
+					events <- e
+				}
+			})
+			defer teardown()
 			artifacts := []artifact.Artifact{&artifact.Write{ID: "source", In: tc.source, Out: "source.tar.gz"}}
 			if tc.subdir != "" {
 				artifacts = []artifact.Artifact{
