@@ -344,19 +344,10 @@ func (t *jobTracker) applyPodStateLocked(ctx context.Context, pod *corev1.Pod) b
 	// takeover would only repeat history.
 	if !t.state.isStarted && worker.State.Terminated != nil {
 		if !pod.CreationTimestamp.After(t.watcher.termStart) {
-			t.state.isStarted = true
-			t.state.startTime = worker.State.Terminated.StartedAt.Time
-			if !t.watcher.mayBeUnreported(worker.State.Terminated.FinishedAt.Time) {
-				t.state.isExited = true
-				if isPodTerminal(pod) && !t.watcher.mayBeUnreported(podFinishedAt(pod)) {
-					return true
-				}
+			if t.adoptFromPreviousTermLocked(pod, worker.State.Terminated) {
+				return true
 			}
-			if !t.state.isExited || isPodTerminal(pod) {
-				t.logger.Info("Re-sending terminal callbacks from before this leadership term")
-			}
-		}
-		if !t.state.isStarted {
+		} else {
 			t.state.isStarted = true
 			t.state.startTime = worker.State.Terminated.StartedAt.Time
 			t.logger.Info("Worker started (first observed already terminated)")
@@ -432,6 +423,29 @@ func initFailureReason(pod *corev1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// adoptFromPreviousTermLocked takes over a job whose worker had terminated
+// before this leadership term began, leaving pending only the terminal
+// callbacks that may have been lost with the previous leader: the exit when the
+// worker finished within takeoverReplay of the handover, the complete when the
+// pod did. Returns true when nothing is left to send. Caller must hold t.mu.
+func (t *jobTracker) adoptFromPreviousTermLocked(pod *corev1.Pod, worker *corev1.ContainerStateTerminated) bool {
+	t.state.isStarted = true
+	t.state.startTime = worker.StartedAt.Time
+	if t.watcher.mayBeUnreported(worker.FinishedAt.Time) {
+		t.logger.Info("Re-sending exit from before this leadership term")
+		return false
+	}
+	t.state.isExited = true
+	if !isPodTerminal(pod) {
+		return false
+	}
+	if !t.watcher.mayBeUnreported(podFinishedAt(pod)) {
+		return true
+	}
+	t.logger.Info("Re-sending complete from before this leadership term")
+	return false
 }
 
 // takeoverReplay bounds how long before a leadership term began a job may have
