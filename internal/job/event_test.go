@@ -117,17 +117,27 @@ func TestBuildArtifactEventOmitsAbsentOptionalFields(t *testing.T) {
 	}
 }
 
-// exit and complete happen once per job, so their ids are stable: the same
-// event sent twice (a takeover re-sending what the previous leader may have
-// delivered) carries the same id and a consumer can drop the repeat.
-func TestTerminalEventIDsAreStable(t *testing.T) {
-	if a, b := ExitEvent("job-1", nil, 0, "", "alpine", 1), ExitEvent("job-1", nil, 0, "", "alpine", 1); a.ID != b.ID || a.ID != "job-1-exit" {
-		t.Errorf("exit ids = %q, %q, want both job-1-exit", a.ID, b.ID)
+// exit and complete happen once per run, so their ids are stable for a run: the
+// same event sent twice (a takeover re-sending what the previous leader may
+// have delivered) carries the same id, and a consumer can drop the repeat.
+func TestTerminalEventIDsAreStablePerRun(t *testing.T) {
+	if a, b := ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1), ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1); a.ID != b.ID || a.ID != "job-1-pod-a-exit" {
+		t.Errorf("exit ids = %q, %q, want both job-1-pod-a-exit", a.ID, b.ID)
 	}
-	if a, b := CompleteEvent("job-1", nil), CompleteEvent("job-1", nil); a.ID != b.ID || a.ID != "job-1-complete" {
-		t.Errorf("complete ids = %q, %q, want both job-1-complete", a.ID, b.ID)
+	if a, b := CompleteEvent("job-1", "pod-a", nil), CompleteEvent("job-1", "pod-a", nil); a.ID != b.ID || a.ID != "job-1-pod-a-complete" {
+		t.Errorf("complete ids = %q, %q, want both job-1-pod-a-complete", a.ID, b.ID)
 	}
-	if ExitEvent("job-1", nil, 0, "", "alpine", 1).ID == ExitEvent("job-2", nil, 0, "", "alpine", 1).ID {
-		t.Error("exit ids of different jobs collide")
+}
+
+// A client may submit a job id again once the old Job is gone (Appwrite
+// rebuilds a deployment under the same id). The rerun's exit must not carry
+// the first run's id, or a consumer deduplicating on id drops it and the
+// rerun never finishes.
+func TestTerminalEventIDsDifferAcrossRunsOfAJobID(t *testing.T) {
+	if ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1).ID == ExitEvent("job-1", "pod-b", nil, 0, "", "alpine", 1).ID {
+		t.Error("exit ids of two runs of job-1 collide")
+	}
+	if a, b := ExitEvent("job-1", "", nil, 0, "", "alpine", 1), ExitEvent("job-1", "", nil, 0, "", "alpine", 1); a.ID == b.ID {
+		t.Errorf("exit id without a run = %q twice, want a per-send id rather than one shared by every run", a.ID)
 	}
 }

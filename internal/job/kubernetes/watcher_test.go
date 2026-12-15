@@ -260,6 +260,32 @@ func TestJobTracker_OOMKilledWorker_ExitCarriesReason(t *testing.T) {
 	}
 }
 
+// A tracker built from a pod names its terminal events after the pod, so a
+// re-sent exit has the id of the original and a rerun of the job id does not.
+func TestJobTracker_TerminalEventIDsNameThePod(t *testing.T) {
+	t.Parallel()
+	_, w := newTrackerFixture(t)
+	w.termStart = time.Now()
+
+	var ids []string
+	w.emitter.Register(func(e *job.CallbackEnvelope) {
+		if e.Payload.Type == job.CallbackTypeExit || e.Payload.Type == job.CallbackTypeComplete {
+			ids = append(ids, e.Payload.ID)
+		}
+	})
+
+	workerEnd := w.termStart.Add(-20 * time.Second)
+	pod := jobPodFinished(w.termStart.Add(-time.Minute), workerEnd, workerEnd.Add(9*time.Second), corev1.PodSucceeded)
+	pod.UID = "0b4f1c"
+	pod.Labels = map[string]string{LabelJobID: "rebuilt-job"}
+	pod.Annotations = map[string]string{AnnotationCallbackURL: "https://cb.example"}
+	newJobTracker(w, watchConfigFromPod(pod)).handleUpdate(t.Context(), pod)
+
+	if !slices.Equal(ids, []string{"rebuilt-job-0b4f1c-exit", "rebuilt-job-0b4f1c-complete"}) {
+		t.Errorf("terminal ids = %v, want rebuilt-job-0b4f1c-exit, rebuilt-job-0b4f1c-complete", ids)
+	}
+}
+
 // --- helpers ---
 
 type eventCapture struct {

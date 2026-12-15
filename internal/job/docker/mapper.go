@@ -38,6 +38,13 @@ type watchConfig struct {
 	dest      *job.CallbackDest
 }
 
+// run identifies this run of the job by its sidecar container, which lives
+// from input preparation to the end of post-job artifacts. Short form, as the
+// Docker CLI prints it.
+func (c *watchConfig) run() string {
+	return c.sidecarID[:min(12, len(c.sidecarID))]
+}
+
 // containerState is the Docker state needed to reconstruct a watchConfig on resume.
 // Collected once via inspectContainers, then mapped purely in memory.
 type containerState struct {

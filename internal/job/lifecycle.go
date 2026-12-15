@@ -16,9 +16,12 @@ type CallbackDest struct {
 // FSM state must be updated (via Store.Apply) before calling this so that
 // the callback reflects the new state.
 //
+// run identifies this run of the job — the pod or container executing it — and
+// goes into the ids of its exit and complete events (see newTerminalEvent).
+//
 // dest is nil when the job has no callback. Exit events are emitted anyway,
 // with an empty destination, so the metrics listener still sees every exit.
-func EmitCallback(em *CallbackEmitter, jobID, image string, dest *CallbackDest, s Signal) {
+func EmitCallback(em *CallbackEmitter, jobID, run, image string, dest *CallbackDest, s Signal) {
 	if dest == nil {
 		if _, exited := s.(Exited); !exited {
 			if _, failed := s.(Failed); !failed {
@@ -32,11 +35,11 @@ func EmitCallback(em *CallbackEmitter, jobID, image string, dest *CallbackDest, 
 	case Started:
 		event = StartEvent(jobID, dest.Meta)
 	case Exited:
-		event = ExitEvent(jobID, dest.Meta, ev.ExitCode, ev.Reason, image, ev.Duration.Seconds())
+		event = ExitEvent(jobID, run, dest.Meta, ev.ExitCode, ev.Reason, image, ev.Duration.Seconds())
 	case Failed:
-		event = ExitEvent(jobID, dest.Meta, -1, ev.Reason, image, 0)
+		event = ExitEvent(jobID, run, dest.Meta, -1, ev.Reason, image, 0)
 	case Completed:
-		event = CompleteEvent(jobID, dest.Meta)
+		event = CompleteEvent(jobID, run, dest.Meta)
 	case LogLine:
 		event = LogEvent(jobID, dest.Meta, ev.Lines, ev.Stream)
 	default:

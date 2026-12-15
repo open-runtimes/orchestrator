@@ -173,7 +173,7 @@ func (o *Orchestrator) reconcile(ctx context.Context) error {
 		o.watchWg.Go(func() {
 			o.watcher.Watch(watchCtx, cfg.sidecarID, cfg.workerID, cfg.timeout, func(s job.Signal) {
 				_ = o.ctrl.Apply(cfg.jobID, s)
-				job.EmitCallback(o.emitter, cfg.jobID, cfg.image, cfg.dest, s)
+				job.EmitCallback(o.emitter, cfg.jobID, cfg.run(), cfg.image, cfg.dest, s)
 			})
 		})
 	}
@@ -255,7 +255,7 @@ func (o *Orchestrator) Run(ctx context.Context, req *job.Request) error {
 	o.watchWg.Go(func() {
 		o.watcher.Watch(watchCtx, cfg.sidecarID, cfg.workerID, cfg.timeout, func(s job.Signal) {
 			_ = o.ctrl.Apply(cfg.jobID, s)
-			job.EmitCallback(o.emitter, cfg.jobID, cfg.image, cfg.dest, s)
+			job.EmitCallback(o.emitter, cfg.jobID, cfg.run(), cfg.image, cfg.dest, s)
 		})
 	})
 

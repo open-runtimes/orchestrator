@@ -91,12 +91,18 @@ func newEvent(jobID, eventType string, data any) *cloudevent.Event {
 	return cloudevent.New(eventType, eventSource, jobID, id, data)
 }
 
-// newTerminalEvent is newEvent for the events a job emits once: exit and
-// complete. Their id names the job and the event rather than the moment, so
+// newTerminalEvent is newEvent for the events a run of a job emits once: exit
+// and complete. Their id names the run and the event rather than the moment, so
 // the same event re-sent (after a leadership handover, when the previous
-// leader may already have delivered it) can be recognised as a repeat.
-func newTerminalEvent(jobID, eventType, suffix string, data any) *cloudevent.Event {
-	return cloudevent.New(eventType, eventSource, jobID, jobID+"-"+suffix, data)
+// leader may already have delivered it) can be recognised as a repeat. run is
+// what tells two runs of a reused job id apart — the pod or container that ran
+// it — so a later run's events are never mistaken for an earlier run's. Without
+// one the id falls back to the moment: a missed dedupe beats a dropped event.
+func newTerminalEvent(jobID, run, eventType, suffix string, data any) *cloudevent.Event {
+	if run == "" {
+		return newEvent(jobID, eventType, data)
+	}
+	return cloudevent.New(eventType, eventSource, jobID, jobID+"-"+run+"-"+suffix, data)
 }
 
 func StartEvent(jobID string, meta map[string]string) *cloudevent.Event {
@@ -104,8 +110,8 @@ func StartEvent(jobID string, meta map[string]string) *cloudevent.Event {
 }
 
 // CompleteEvent is emitted after post-job artifacts have been processed.
-func CompleteEvent(jobID string, meta map[string]string) *cloudevent.Event {
-	return newTerminalEvent(jobID, CallbackTypeComplete, "complete", CompleteData{JobID: jobID, Meta: meta})
+func CompleteEvent(jobID, run string, meta map[string]string) *cloudevent.Event {
+	return newTerminalEvent(jobID, run, CallbackTypeComplete, "complete", CompleteData{JobID: jobID, Meta: meta})
 }
 
 func LogEvent(jobID string, meta map[string]string, lines []string, stream string) *cloudevent.Event {
@@ -140,7 +146,7 @@ func ArtifactEvent(r *ArtifactReport, meta map[string]string) *cloudevent.Event 
 	return newEvent(r.JobID, CallbackTypeArtifact, data)
 }
 
-func ExitEvent(jobID string, meta map[string]string, exitCode int, reason, image string, durationSeconds float64) *cloudevent.Event {
+func ExitEvent(jobID, run string, meta map[string]string, exitCode int, reason, image string, durationSeconds float64) *cloudevent.Event {
 	data := ExitData{
 		JobID:           jobID,
 		ExitCode:        exitCode,
@@ -162,5 +168,5 @@ func ExitEvent(jobID string, meta map[string]string, exitCode int, reason, image
 		f := callback.Fail(string(code), message)
 		data.Error = &f
 	}
-	return newTerminalEvent(jobID, CallbackTypeExit, "exit", data)
+	return newTerminalEvent(jobID, run, CallbackTypeExit, "exit", data)
 }

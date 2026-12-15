@@ -173,7 +173,7 @@ func (w *k8sLifecycleWatcher) handle(ctx context.Context, pod *corev1.Pod, delet
 // and labels. Mirrors watchConfigFromJob; used when the watcher first observes
 // a Pod and needs to know where to dispatch callbacks for its job.
 func watchConfigFromPod(pod *corev1.Pod) *watchConfig {
-	cfg := &watchConfig{jobID: pod.Labels[LabelJobID]}
+	cfg := &watchConfig{jobID: pod.Labels[LabelJobID], run: string(pod.UID)}
 	for i := range pod.Spec.Containers {
 		c := &pod.Spec.Containers[i]
 		if c.Name == ContainerWorker {
@@ -274,7 +274,7 @@ func (t *jobTracker) closeLocked() {
 }
 
 func (t *jobTracker) emit(s job.Signal) {
-	job.EmitCallback(t.watcher.emitter, t.cfg.jobID, t.cfg.image, t.cfg.dest, s)
+	job.EmitCallback(t.watcher.emitter, t.cfg.jobID, t.cfg.run, t.cfg.image, t.cfg.dest, s)
 }
 
 // applyPodStateLocked advances the state machine for one pod update.
