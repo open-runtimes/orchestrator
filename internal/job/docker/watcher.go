@@ -115,7 +115,8 @@ func (w *dockerLifecycleWatcher) reconcile(ctx context.Context, logger *slog.Log
 		case state.isWorkerExited:
 			// Sidecar exit missed during a stream disconnect; the worker exit
 			// was already emitted, so only the completion is outstanding.
-			out(job.Completed{})
+			startedAt, finishedAt := sidecarWindow(sidecar.State.StartedAt, sidecar.State.FinishedAt)
+			out(job.Completed{StartedAt: startedAt, FinishedAt: finishedAt})
 		default:
 			w.stopOrphanedWorker(ctx, logger, workerID, state, out)
 		}
@@ -262,12 +263,40 @@ func (w *dockerLifecycleWatcher) process(ctx context.Context, logger *slog.Logge
 					w.stopOrphanedWorker(ctx, logger, workerID, state, out)
 				default:
 					logger.Info("Sidecar exited, job complete")
-					out(job.Completed{})
+					out(w.completed(ctx, sidecarID))
 				}
 				return true
 			}
 		}
 	}
+}
+
+// completed builds the Completed signal for a job whose sidecar has exited,
+// with the working window read back from the sidecar. A failed inspect still
+// completes the job, without a window.
+func (w *dockerLifecycleWatcher) completed(ctx context.Context, sidecarID string) job.Completed {
+	inspectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := w.client.ContainerInspect(inspectCtx, sidecarID, client.ContainerInspectOptions{})
+	if err != nil || res.Container.State == nil {
+		return job.Completed{}
+	}
+	startedAt, finishedAt := sidecarWindow(res.Container.State.StartedAt, res.Container.State.FinishedAt)
+	return job.Completed{StartedAt: startedAt, FinishedAt: finishedAt}
+}
+
+// sidecarWindow is the job's working window: the sidecar starts before the
+// input artifacts and exits after the post-job artifacts, so its own run spans
+// both. The daemon reports an unset time as the zero year, which stays zero.
+func sidecarWindow(startedAt, finishedAt string) (time.Time, time.Time) {
+	parse := func(s string) time.Time {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil || t.Year() <= 1 {
+			return time.Time{}
+		}
+		return t
+	}
+	return parse(startedAt), parse(finishedAt)
 }
 
 // armDeadline kills the worker once it has run for the job's timeout,

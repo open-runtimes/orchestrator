@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"orchestrator/internal/job"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -395,7 +396,8 @@ func (t *jobTracker) applyPodStateLocked(ctx context.Context, pod *corev1.Pod) b
 
 	if t.state.isExited && isPodTerminal(pod) {
 		t.logger.Info("Pod terminated, job complete")
-		t.emit(job.Completed{})
+		startedAt, finishedAt := workingWindow(pod)
+		t.emit(job.Completed{StartedAt: startedAt, FinishedAt: finishedAt})
 		return true
 	}
 
@@ -413,6 +415,44 @@ func initFailureReason(pod *corev1.Pod) string {
 		}
 	}
 	return ""
+}
+
+// workingWindow is the span the pod worked for its job, as kubelet recorded
+// it: from the start of input preparation (the artifact-pre init container) to
+// the end of post-job artifacts (the native sidecar's exit). Scheduling and the
+// sidecar image pull come before it, so the time a pod waits for a node is not
+// counted; the worker's own image pull falls inside it, as kubelet pulls that
+// once the init containers are done. Kubelet stamps whole seconds.
+//
+// The end falls back to the latest exit of any container when the sidecar has
+// none (a pod that failed before its sidecar started), and either bound is
+// zero when the pod never recorded it.
+func workingWindow(pod *corev1.Pod) (startedAt, finishedAt time.Time) {
+	for i := range pod.Status.InitContainerStatuses {
+		cs := &pod.Status.InitContainerStatuses[i]
+		switch cs.Name {
+		case ContainerArtifactPre:
+			if term := cs.State.Terminated; term != nil {
+				startedAt = term.StartedAt.Time
+			} else if run := cs.State.Running; run != nil {
+				startedAt = run.StartedAt.Time
+			}
+		case ContainerSidecar:
+			if term := cs.State.Terminated; term != nil {
+				finishedAt = term.FinishedAt.Time
+			}
+		}
+	}
+	if !finishedAt.IsZero() {
+		return startedAt, finishedAt
+	}
+	statuses := append(slices.Clone(pod.Status.InitContainerStatuses), pod.Status.ContainerStatuses...)
+	for i := range statuses {
+		if term := statuses[i].State.Terminated; term != nil && term.FinishedAt.After(finishedAt) {
+			finishedAt = term.FinishedAt.Time
+		}
+	}
+	return startedAt, finishedAt
 }
 
 // isPodTerminal reports whether every container in the pod has stopped —
