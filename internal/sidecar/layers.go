@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A synced mount whose destination ends in "/" keeps its sessions as layers
@@ -128,7 +129,7 @@ func (r *Runner) restoreLayers(ctx context.Context, m *artifact.Mount) ([]string
 	}
 	layers := make([]string, 0, len(restored.Layers))
 	for _, sha := range slices.Backward(restored.Layers) {
-		got, err := r.hashFile(layerPath(m, sha))
+		got, _, err := r.hashFile(layerPath(m, sha))
 		if err != nil {
 			return nil, fmt.Errorf("restore layer %s: %w", sha, err)
 		}
@@ -167,15 +168,18 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 		return fmt.Errorf("push layer: read restored layers: %w", err)
 	}
 
+	began := time.Now()
 	snapshot := snapshotPath(m)
 	defer func() { _ = r.inWorkspace(func(ws *os.Root) error { return ws.Remove(snapshot) }) }()
 	if err := r.mounter.Snapshot(filepath.Clean(m.Out), snapshot); err != nil {
 		return fmt.Errorf("push layer: snapshot: %w", err)
 	}
-	sha, err := r.hashFile(snapshot)
+	snapshotted := time.Now()
+	sha, size, err := r.hashFile(snapshot)
 	if err != nil {
 		return fmt.Errorf("push layer: %w", err)
 	}
+	hashed := time.Now()
 
 	next := layerManifest{Layers: append(slices.Clone(restored.Layers), sha)}
 	if err := next.validate(); err != nil {
@@ -199,6 +203,7 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	if err := r.apply(ctx, layer); err != nil {
 		return fmt.Errorf("push layer: %w", err)
 	}
+	uploaded := time.Now()
 	manifest := &artifact.Upload{ID: m.ID + ".manifest", In: staged, Out: m.Sync + "manifest.json"}
 	if err := r.apply(ctx, manifest); err != nil {
 		return fmt.Errorf("push manifest: %w", err)
@@ -206,6 +211,11 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	if printErr == nil {
 		r.recordPush(m.ID, current)
 	}
+	slog.Info("Pushed layer", "artifactId", m.ID, "size", size, "layers", len(next.Layers),
+		"snapshotMillis", snapshotted.Sub(began).Milliseconds(),
+		"hashMillis", hashed.Sub(snapshotted).Milliseconds(),
+		"uploadMillis", uploaded.Sub(hashed).Milliseconds(),
+		"manifestMillis", time.Since(uploaded).Milliseconds())
 	return nil
 }
 
@@ -269,8 +279,9 @@ func (r *Runner) writeManifest(name string, l layerManifest) error {
 }
 
 // hashFile is the sha256 of a workspace file, hex-encoded: a layer's name.
-func (r *Runner) hashFile(name string) (string, error) {
+func (r *Runner) hashFile(name string) (string, int64, error) {
 	var sum string
+	var size int64
 	err := r.inWorkspace(func(ws *os.Root) error {
 		f, err := ws.Open(name)
 		if err != nil {
@@ -278,11 +289,11 @@ func (r *Runner) hashFile(name string) (string, error) {
 		}
 		defer f.Close()
 		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
+		if size, err = io.Copy(h, f); err != nil {
 			return err
 		}
 		sum = hex.EncodeToString(h.Sum(nil))
 		return nil
 	})
-	return sum, err
+	return sum, size, err
 }
