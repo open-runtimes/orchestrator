@@ -12,7 +12,7 @@ func TestEmitCallback_Started_EmitsStartEvent(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Started{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Started{})
 
 	if len(captured) != 1 || captured[0].Payload.Type != CallbackTypeStart {
 		t.Errorf("want start event, got %v", captured)
@@ -24,7 +24,7 @@ func TestEmitCallback_Started_NilDest_NoEmit(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", nil, Started{})
+	EmitCallback(em, "job-1", "", "alpine", nil, Started{})
 
 	if len(captured) != 0 {
 		t.Errorf("want no event with nil dest, got %v", captured)
@@ -36,7 +36,7 @@ func TestEmitCallback_Started_FilteredOut_NoEmit(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Events: []string{CallbackTypeExit}}, Started{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Events: []string{CallbackTypeExit}}, Started{})
 
 	if len(captured) != 0 {
 		t.Errorf("want no event when filtered out, got %v", captured)
@@ -48,7 +48,7 @@ func TestEmitCallback_Exited_EmitsExitEvent(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Exited{ExitCode: 0, Duration: 2 * time.Second})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Exited{ExitCode: 0, Duration: 2 * time.Second})
 
 	if len(captured) != 1 || captured[0].Payload.Type != CallbackTypeExit {
 		t.Errorf("want exit event, got %v", captured)
@@ -60,7 +60,7 @@ func TestEmitCallback_Exited_ReasonInPayload(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Exited{ExitCode: 137, Reason: ExitReasonOOM})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Exited{ExitCode: 137, Reason: ExitReasonOOM})
 
 	if len(captured) != 1 || testutil.WireData(t, captured[0].Payload)["reason"] != ExitReasonOOM {
 		t.Errorf("want exit event with reason %q, got %v", ExitReasonOOM, captured)
@@ -72,7 +72,7 @@ func TestEmitCallback_Exited_NoReason_OmitsField(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Exited{ExitCode: 137})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Exited{ExitCode: 137})
 
 	if len(captured) != 1 {
 		t.Fatalf("want 1 exit event, got %v", captured)
@@ -88,7 +88,7 @@ func TestEmitCallback_Exited_NilDest_StillEmits(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", nil, Exited{ExitCode: 0})
+	EmitCallback(em, "job-1", "", "alpine", nil, Exited{ExitCode: 0})
 
 	if len(captured) != 1 || captured[0].Payload.Type != CallbackTypeExit {
 		t.Errorf("want exit event even with nil dest, got %v", captured)
@@ -103,7 +103,7 @@ func TestEmitCallback_Failed_EmitsExitWithNegativeCode(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Failed{Reason: "sidecar died"})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Failed{Reason: "sidecar died"})
 
 	if len(captured) != 1 {
 		t.Fatalf("want 1 exit event, got %v", captured)
@@ -122,7 +122,7 @@ func TestEmitCallback_Completed_EmitsCompleteEvent(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Completed{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Completed{})
 
 	if len(captured) != 1 || captured[0].Payload.Type != CallbackTypeComplete {
 		t.Errorf("want complete event, got %v", captured)
@@ -135,7 +135,7 @@ func TestEmitCallback_Completed_CarriesWorkingWindow(t *testing.T) {
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
 	started := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Completed{StartedAt: started, FinishedAt: started.Add(16 * time.Second)})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Completed{StartedAt: started, FinishedAt: started.Add(16 * time.Second)})
 
 	if len(captured) != 1 {
 		t.Fatalf("want one complete event, got %v", captured)
@@ -150,7 +150,7 @@ func TestEmitCallback_Completed_NilDest_NoEmit(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", nil, Completed{})
+	EmitCallback(em, "job-1", "", "alpine", nil, Completed{})
 
 	if len(captured) != 0 {
 		t.Errorf("want no event with nil dest, got %v", captured)
@@ -162,7 +162,7 @@ func TestEmitCallback_Completed_FilteredOut_NoEmit(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Events: []string{CallbackTypeExit}}, Completed{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Events: []string{CallbackTypeExit}}, Completed{})
 
 	if len(captured) != 0 {
 		t.Errorf("want no event when filtered out, got %v", captured)
@@ -174,7 +174,7 @@ func TestEmitCallback_LogLine_EmitsLogEvent(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, LogLine{Stream: "stdout", Lines: []string{"hello"}})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, LogLine{Stream: "stdout", Lines: []string{"hello"}})
 
 	if len(captured) != 1 || captured[0].Payload.Type != CallbackTypeLog {
 		t.Errorf("want log event, got %v", captured)
@@ -186,7 +186,7 @@ func TestEmitCallback_LogLine_NilDest_NoEmit(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", nil, LogLine{Stream: "stdout", Lines: []string{"hello"}})
+	EmitCallback(em, "job-1", "", "alpine", nil, LogLine{Stream: "stdout", Lines: []string{"hello"}})
 
 	if len(captured) != 0 {
 		t.Errorf("want no event with nil dest, got %v", captured)
@@ -198,7 +198,7 @@ func TestEmitCallback_CallbackURLAndKey_Propagated(t *testing.T) {
 	var captured []*CallbackEnvelope
 	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
 
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "https://example.com/cb", Key: "hmac-secret"}, Started{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "https://example.com/cb", Key: "hmac-secret"}, Started{})
 
 	if captured[0].CallbackURL != "https://example.com/cb" {
 		t.Errorf("want CallbackURL propagated, got %q", captured[0].CallbackURL)
@@ -224,7 +224,7 @@ func TestApplyThenEmitCallback_FSMUpdatedBeforeCallback(t *testing.T) {
 	})
 
 	_ = store.Apply("job-1", Started{})
-	EmitCallback(em, "job-1", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Started{})
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb", Key: "secret"}, Started{})
 
 	if stateAtCallback != StateRunning {
 		t.Errorf("want Running state when start callback fires, got %s", stateAtCallback)
@@ -247,7 +247,7 @@ func TestExitErrorCodes(t *testing.T) {
 			em := &CallbackEmitter{}
 			var events []*CallbackEnvelope
 			em.Register(func(e *CallbackEnvelope) { events = append(events, e) })
-			EmitCallback(em, "job", "alpine", &CallbackDest{URL: "http://callback"}, tc.signal)
+			EmitCallback(em, "job", "", "alpine", &CallbackDest{URL: "http://callback"}, tc.signal)
 			if len(events) != 1 {
 				t.Fatalf("callbacks = %d", len(events))
 			}

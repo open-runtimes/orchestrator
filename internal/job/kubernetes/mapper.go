@@ -41,6 +41,9 @@ const (
 // orchestrator; job name is jobNameFor(jobID)) so they're not carried here.
 type watchConfig struct {
 	jobID string
+	// run is the UID of the pod running the job: unlike the job id, which a
+	// client may reuse once the old Job is gone, no two runs share it.
+	run   string
 	image string
 	dest  *job.CallbackDest
 }

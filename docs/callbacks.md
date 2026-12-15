@@ -20,7 +20,7 @@ The `callback` object is the same everywhere it appears (job and deployment spec
 - `key` — optional HMAC-SHA256 signing key; see [verifying signatures](#verifying-signatures).
 - `events` — optional filter; empty means all events for that resource.
 
-Delivery is at-least-once per attempt policy but **at-most-once end to end**: failed deliveries are retried with backoff, but the orchestrator stores nothing durably — an orchestrator crash mid-delivery can drop an event. Design your consumer to reconcile via the query APIs rather than assuming a perfect stream.
+Delivery is at-least-once per attempt policy but **at-most-once end to end**: failed deliveries are retried with backoff, but the orchestrator stores nothing durably — an orchestrator crash mid-delivery can drop an event. Design your consumer to reconcile via the query APIs rather than assuming a perfect stream. One loss is narrowed on Kubernetes: a jobs-service that takes leadership re-sends `exit` and `complete` for jobs that finished within ten minutes before it took over, since the previous leader may have died holding them. Those two events have an `id` that is stable for the run (`<jobId>-<run>-exit`, `<jobId>-<run>-complete`, where `<run>` is the pod UID on Kubernetes and the short sidecar container ID on Docker), so a consumer that deduplicates on `id` drops a repeat it already applied, while a later run under a reused job id gets ids of its own. Every other event's `id` is unique per send.
 
 ## The envelope
 

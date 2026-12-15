@@ -124,7 +124,7 @@ func TestCompleteEventCarriesWorkingWindow(t *testing.T) {
 	started := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
 	finished := started.Add(15 * time.Second)
 
-	data := testutil.WireData(t, CompleteEvent("job-1", nil, started, finished))
+	data := testutil.WireData(t, CompleteEvent("job-1", "", nil, started, finished))
 
 	if data["startedAt"] != "2026-12-15T07:43:27Z" || data["finishedAt"] != "2026-12-15T07:43:42Z" {
 		t.Errorf("window = %v → %v, want 07:43:27Z → 07:43:42Z", data["startedAt"], data["finishedAt"])
@@ -145,7 +145,7 @@ func TestCompleteEventOmitsUnknownWindow(t *testing.T) {
 		"finish before start": {started: finished, finished: finished.Add(-time.Second)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			data := testutil.WireData(t, CompleteEvent("job-1", nil, tc.started, tc.finished))
+			data := testutil.WireData(t, CompleteEvent("job-1", "", nil, tc.started, tc.finished))
 			if _, ok := data["durationSeconds"]; ok {
 				t.Errorf("durationSeconds = %v, want it omitted", data["durationSeconds"])
 			}
@@ -153,5 +153,30 @@ func TestCompleteEventOmitsUnknownWindow(t *testing.T) {
 				t.Errorf("startedAt = %v, want it omitted", data["startedAt"])
 			}
 		})
+	}
+}
+
+// exit and complete happen once per run, so their ids are stable for a run: the
+// same event sent twice (a takeover re-sending what the previous leader may
+// have delivered) carries the same id, and a consumer can drop the repeat.
+func TestTerminalEventIDsAreStablePerRun(t *testing.T) {
+	if a, b := ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1), ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1); a.ID != b.ID || a.ID != "job-1-pod-a-exit" {
+		t.Errorf("exit ids = %q, %q, want both job-1-pod-a-exit", a.ID, b.ID)
+	}
+	if a, b := CompleteEvent("job-1", "pod-a", nil, time.Time{}, time.Time{}), CompleteEvent("job-1", "pod-a", nil, time.Time{}, time.Time{}); a.ID != b.ID || a.ID != "job-1-pod-a-complete" {
+		t.Errorf("complete ids = %q, %q, want both job-1-pod-a-complete", a.ID, b.ID)
+	}
+}
+
+// A client may submit a job id again once the old Job is gone (Appwrite
+// rebuilds a deployment under the same id). The rerun's exit must not carry
+// the first run's id, or a consumer deduplicating on id drops it and the
+// rerun never finishes.
+func TestTerminalEventIDsDifferAcrossRunsOfAJobID(t *testing.T) {
+	if ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1).ID == ExitEvent("job-1", "pod-b", nil, 0, "", "alpine", 1).ID {
+		t.Error("exit ids of two runs of job-1 collide")
+	}
+	if a, b := ExitEvent("job-1", "", nil, 0, "", "alpine", 1), ExitEvent("job-1", "", nil, 0, "", "alpine", 1); a.ID == b.ID {
+		t.Errorf("exit id without a run = %q twice, want a per-send id rather than one shared by every run", a.ID)
 	}
 }

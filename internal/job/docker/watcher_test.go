@@ -95,7 +95,7 @@ func TestLifecycle_HappyPath(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	entry, _ := ctrl.Get("job-1")
@@ -133,7 +133,7 @@ func TestLifecycle_WorkerFailure(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	entry, _ := ctrl.Get("job-1")
@@ -164,7 +164,7 @@ func TestLifecycle_SidecarCrashBeforeWorker(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	entry, _ := ctrl.Get("job-1")
@@ -198,7 +198,7 @@ func TestLifecycle_LogDelivered(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	got := capture.types()
@@ -229,7 +229,7 @@ func TestLifecycle_LogSkippedWhenNoCallback(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", nil, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", nil, s)
 	})
 
 	for _, e := range capture.all() {
@@ -256,7 +256,7 @@ func TestLifecycle_LogSkippedWhenFilteredOut(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	for _, e := range capture.all() {
@@ -299,7 +299,7 @@ func TestLifecycle_ResumeNoStarted(t *testing.T) {
 	}}
 	w.Watch(t.Context(), "sc-1", "wk-1", 0, func(s job.Signal) {
 		_ = ctrl.Apply("job-1", s)
-		job.EmitCallback(emitter, "job-1", "alpine:latest", dest, s)
+		job.EmitCallback(emitter, "job-1", "", "alpine:latest", dest, s)
 	})
 
 	entry, _ := ctrl.Get("job-1")
@@ -330,7 +330,7 @@ func TestLifecycle_ContextCancelled(t *testing.T) {
 		defer close(done)
 		(&blockingWatcher{}).Watch(ctx, "sc-1", "wk-1", 0, func(s job.Signal) {
 			_ = ctrl.Apply("job-1", s)
-			job.EmitCallback(emitter, "job-1", "alpine:latest", nil, s)
+			job.EmitCallback(emitter, "job-1", "", "alpine:latest", nil, s)
 		})
 	}()
 

@@ -96,13 +96,86 @@ func TestJobTracker_AlreadyTerminatedSkipsEmission(t *testing.T) {
 		dest:  &job.CallbackDest{URL: "https://cb.example"},
 	})
 
-	// Pod created before this leadership term, already Terminated on first
-	// sight — assume the previous leader emitted. No callbacks should fire.
-	pod := podWithWorkerTerminated(0, corev1.PodSucceeded)
-	pod.CreationTimestamp = metav1.NewTime(time.Now().Add(-time.Minute))
+	// Pod created before this leadership term and finished well before it:
+	// the previous leader had long since delivered its callbacks, so a
+	// takeover must not replay the retention window.
+	finished := w.termStart.Add(-takeoverReplay - time.Minute)
+	pod := jobPodFinished(w.termStart.Add(-time.Hour), finished, finished.Add(10*time.Second), corev1.PodSucceeded)
 	tr.handleUpdate(t.Context(), pod)
 	if len(capture.types()) != 0 {
-		t.Errorf("expected no callbacks for already-terminated pod on first sight, got %v", capture.types())
+		t.Errorf("expected no callbacks for a pod that finished long before the takeover, got %v", capture.types())
+	}
+}
+
+// The previous leader can die between the worker exiting and its exit and
+// complete leaving the in-memory dispatcher. A pod that finished during the
+// handover gets both again — and no Started, which the consumer already has.
+func TestJobTracker_TakeoverResendsTerminalCallbacksLostInHandover(t *testing.T) {
+	t.Parallel()
+	capture, w := newTrackerFixture(t)
+	w.termStart = time.Now()
+
+	tr := newJobTracker(w, &watchConfig{
+		jobID: "handover-job",
+		image: "alpine:latest",
+		dest:  &job.CallbackDest{URL: "https://cb.example"},
+	})
+
+	workerEnd := w.termStart.Add(-20 * time.Second)
+	pod := jobPodFinished(w.termStart.Add(-time.Minute), workerEnd, workerEnd.Add(9*time.Second), corev1.PodSucceeded)
+	tr.handleUpdate(t.Context(), pod)
+
+	if got := capture.types(); !slices.Equal(got, []string{job.CallbackTypeExit, job.CallbackTypeComplete}) {
+		t.Errorf("callbacks = %v, want exit then complete", got)
+	}
+}
+
+// The worker exited well before the handover, so its exit went out, but the
+// output upload ran on and the pod turned terminal during the handover: only
+// the complete is outstanding.
+func TestJobTracker_TakeoverResendsOnlyTheLostComplete(t *testing.T) {
+	t.Parallel()
+	capture, w := newTrackerFixture(t)
+	w.termStart = time.Now()
+
+	tr := newJobTracker(w, &watchConfig{
+		jobID: "slow-upload-job",
+		image: "alpine:latest",
+		dest:  &job.CallbackDest{URL: "https://cb.example"},
+	})
+
+	workerEnd := w.termStart.Add(-takeoverReplay - 5*time.Minute)
+	pod := jobPodFinished(w.termStart.Add(-time.Hour), workerEnd, w.termStart.Add(-5*time.Second), corev1.PodSucceeded)
+	tr.handleUpdate(t.Context(), pod)
+
+	if got := capture.types(); !slices.Equal(got, []string{job.CallbackTypeComplete}) {
+		t.Errorf("callbacks = %v, want complete alone", got)
+	}
+}
+
+// A worker that exited during the handover on a pod still uploading: the exit
+// goes out again now, and the complete when the pod turns terminal.
+func TestJobTracker_TakeoverResendsExitThenCompletesNormally(t *testing.T) {
+	t.Parallel()
+	capture, w := newTrackerFixture(t)
+	w.termStart = time.Now()
+
+	tr := newJobTracker(w, &watchConfig{
+		jobID: "uploading-job",
+		image: "alpine:latest",
+		dest:  &job.CallbackDest{URL: "https://cb.example"},
+	})
+
+	workerEnd := w.termStart.Add(-10 * time.Second)
+	created := w.termStart.Add(-time.Minute)
+	tr.handleUpdate(t.Context(), jobPodFinished(created, workerEnd, time.Time{}, corev1.PodRunning))
+	if got := capture.types(); !slices.Equal(got, []string{job.CallbackTypeExit}) {
+		t.Fatalf("callbacks = %v, want exit alone while the sidecar uploads", got)
+	}
+
+	tr.handleUpdate(t.Context(), jobPodFinished(created, workerEnd, time.Now(), corev1.PodSucceeded))
+	if got := capture.types(); !slices.Equal(got, []string{job.CallbackTypeExit, job.CallbackTypeComplete}) {
+		t.Errorf("callbacks = %v, want exit then complete", got)
 	}
 }
 
@@ -253,6 +326,32 @@ func TestWorkingWindow_FallsBackToLatestContainerExit(t *testing.T) {
 	}
 }
 
+// A tracker built from a pod names its terminal events after the pod, so a
+// re-sent exit has the id of the original and a rerun of the job id does not.
+func TestJobTracker_TerminalEventIDsNameThePod(t *testing.T) {
+	t.Parallel()
+	_, w := newTrackerFixture(t)
+	w.termStart = time.Now()
+
+	var ids []string
+	w.emitter.Register(func(e *job.CallbackEnvelope) {
+		if e.Payload.Type == job.CallbackTypeExit || e.Payload.Type == job.CallbackTypeComplete {
+			ids = append(ids, e.Payload.ID)
+		}
+	})
+
+	workerEnd := w.termStart.Add(-20 * time.Second)
+	pod := jobPodFinished(w.termStart.Add(-time.Minute), workerEnd, workerEnd.Add(9*time.Second), corev1.PodSucceeded)
+	pod.UID = "0b4f1c"
+	pod.Labels = map[string]string{LabelJobID: "rebuilt-job"}
+	pod.Annotations = map[string]string{AnnotationCallbackURL: "https://cb.example"}
+	newJobTracker(w, watchConfigFromPod(pod)).handleUpdate(t.Context(), pod)
+
+	if !slices.Equal(ids, []string{"rebuilt-job-0b4f1c-exit", "rebuilt-job-0b4f1c-complete"}) {
+		t.Errorf("terminal ids = %v, want rebuilt-job-0b4f1c-exit, rebuilt-job-0b4f1c-complete", ids)
+	}
+}
+
 // --- helpers ---
 
 type eventCapture struct {
@@ -353,6 +452,22 @@ func terminatedStatus(name string, started, finished time.Time) corev1.Container
 			},
 		},
 	}
+}
+
+// jobPodFinished is a job pod created at created whose worker exited at
+// workerEnd and whose sidecar finished at sidecarEnd (zero: still running).
+func jobPodFinished(created, workerEnd, sidecarEnd time.Time, phase corev1.PodPhase) *corev1.Pod {
+	pod := podWithWorkerTerminated(0, phase)
+	pod.CreationTimestamp = metav1.NewTime(created)
+	worker := pod.Status.ContainerStatuses[0].State.Terminated
+	worker.StartedAt = metav1.NewTime(workerEnd.Add(-5 * time.Second))
+	worker.FinishedAt = metav1.NewTime(workerEnd)
+	sidecar := corev1.ContainerStatus{Name: ContainerSidecar, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}
+	if !sidecarEnd.IsZero() {
+		sidecar.State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{FinishedAt: metav1.NewTime(sidecarEnd)}}
+	}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{sidecar}
+	return pod
 }
 
 // podNodeLostWithStaleRunning mimics a pod whose node has just been lost:
