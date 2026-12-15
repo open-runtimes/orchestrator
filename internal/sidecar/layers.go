@@ -200,6 +200,7 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	// One apply each, in this order: the manifest must never name a layer
 	// that is not there yet.
 	layer := &artifact.Upload{ID: m.ID + ".push", In: snapshot, Out: m.Sync + "layers/" + sha + ".erofs"}
+	prepared := time.Now()
 	if err := r.apply(ctx, layer); err != nil {
 		return fmt.Errorf("push layer: %w", err)
 	}
@@ -214,7 +215,8 @@ func (r *Runner) pushLayer(ctx context.Context, m *artifact.Mount) error {
 	slog.Info("Pushed layer", "artifactId", m.ID, "size", size, "layers", len(next.Layers),
 		"snapshotMillis", snapshotted.Sub(began).Milliseconds(),
 		"hashMillis", hashed.Sub(snapshotted).Milliseconds(),
-		"uploadMillis", uploaded.Sub(hashed).Milliseconds(),
+		"prepareMillis", prepared.Sub(hashed).Milliseconds(),
+		"uploadMillis", uploaded.Sub(prepared).Milliseconds(),
 		"manifestMillis", time.Since(uploaded).Milliseconds())
 	return nil
 }
