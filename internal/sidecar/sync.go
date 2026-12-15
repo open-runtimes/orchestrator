@@ -10,6 +10,7 @@ import (
 	"orchestrator/internal/mount"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -37,6 +38,9 @@ type syncState struct {
 	mounts  []*artifact.Mount
 	pushed  map[string]deltaPrint // mount id → what its last successful push carried
 	stopped bool
+	// pushing runs one push at a time: a loop's tick, a Flush and StopSync's
+	// last push all snapshot and publish the same manifest.
+	pushing sync.Mutex
 }
 
 // deltaPrint is a cheap summary of the upper layer — enough to tell whether
@@ -223,7 +227,7 @@ func (r *Runner) syncLoop(stop <-chan struct{}, m *artifact.Mount, interval time
 			return
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(context.Background(), interval)
-			err := r.pushDelta(ctx, m)
+			err := r.push(ctx, m)
 			cancel()
 			if err != nil {
 				// The next tick tries again; a push that keeps failing is
@@ -251,13 +255,38 @@ func (r *Runner) StopSync(ctx context.Context) {
 	r.sync.done.Wait()
 
 	for _, m := range mounts {
-		if err := r.pushDelta(ctx, m); err != nil {
+		if err := r.push(ctx, m); err != nil {
 			slog.Error("Final delta sync failed; work since the last one is lost",
 				"artifactId", m.ID, "sync", m.Sync, "error", err)
 			continue
 		}
 		slog.Info("Flushed delta", "artifactId", m.ID, "sync", m.Sync)
 	}
+}
+
+// Flush pushes every synced mount's delta now, while the workload still runs,
+// and reports what failed. A stop calls it beside the agent's capture, so the
+// workspace is in storage before the pod is torn down: the push StopSync makes
+// then finds nothing new, unless the workload wrote since.
+func (r *Runner) Flush(ctx context.Context) error {
+	r.sync.mu.Lock()
+	mounts := slices.Clone(r.sync.mounts)
+	r.sync.mu.Unlock()
+
+	var errs []error
+	for _, m := range mounts {
+		if err := r.push(ctx, m); err != nil {
+			errs = append(errs, fmt.Errorf("flush %s: %w", m.ID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// push pushes one mount's delta, one push at a time.
+func (r *Runner) push(ctx context.Context, m *artifact.Mount) error {
+	r.sync.pushing.Lock()
+	defer r.sync.pushing.Unlock()
+	return r.pushDelta(ctx, m)
 }
 
 // apply runs artifacts through the runner's own path, so a sync is the same

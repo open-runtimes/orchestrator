@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"orchestrator/internal/artifact"
@@ -112,10 +113,13 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 	// before it runs. Reads are not waited for: a followed stream would hold
 	// every save for the whole wait. A save that fails reopens it, since the
 	// pod is kept.
+	started := time.Now()
 	p.draining.Store(true)
 	p.awaitIdle(r.Context(), p.quiesceWait)
+	quiesced := time.Since(started)
 	// The caller's deadline bounds the save; a disconnect cancels it.
-	saved, status, err := saveWorkload(r.Context(), target.agent)
+	saved, status, err := p.save(r.Context(), target.agent)
+	slog.Info("Sandbox saved", "quiesce", quiesced, "total", time.Since(started), "error", err)
 	if err != nil {
 		if !p.closing.Load() {
 			p.draining.Store(false)
@@ -124,6 +128,37 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+// save runs the agent's capture and the flush of the claim's synced mounts at
+// once: they save different trees, the root filesystem and the workspace.
+// Flushing here, rather than when the pod is torn down, also means a stop
+// succeeds only once the workspace is in storage, so the sandbox it resumes as
+// never mounts the layers from before this session. Each part logs how long
+// it took.
+func (p *Proxy) save(ctx context.Context, agent string) (*workload.Saved, int, error) {
+	flushed := make(chan error, 1)
+	go func() {
+		runner := p.mounts.Load()
+		if runner == nil {
+			flushed <- nil
+			return
+		}
+		started := time.Now()
+		err := runner.Flush(ctx)
+		slog.Info("Workspace saved", "duration", time.Since(started), "error", err)
+		flushed <- err
+	}()
+
+	started := time.Now()
+	saved, status, err := saveWorkload(ctx, agent)
+	if err == nil {
+		slog.Info("Root filesystem saved", "duration", time.Since(started), "size", saved.Size)
+	}
+	if flushErr := <-flushed; flushErr != nil && err == nil {
+		return nil, http.StatusBadGateway, flushErr
+	}
+	return saved, status, err
 }
 
 // quiesceWait bounds how long a save waits for in-flight writes to finish.

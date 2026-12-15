@@ -241,7 +241,7 @@ A `writable` mount is scratch by default: the overlay's upper layer is RAM, and 
 
 Only the **delta** travels. The image stays the base and the upper layer holds exactly what the workload created or changed, so a 2 GiB base with a 40 MiB working set moves 40 MiB, not 2 GiB. A synced upper lives on the workspace volume rather than tmpfs, so it does not count against the pod's memory.
 
-`syncIntervalSeconds` is how much a crash may cost — 60 by default, 5 at the least. The delta is pushed on that interval and once more after the sandbox stops serving, which is why the last push is an optimisation rather than a promise: if the pod is killed outright you lose an interval, not the session. A push is skipped when nothing changed, so an idle sandbox costs a directory walk rather than an upload.
+`syncIntervalSeconds` is how much a crash may cost — 60 by default, 5 at the least. The delta is pushed on that interval, during a [stop](#stop-and-resume) beside the filesystem's save (a stop succeeds only once both are stored), and once more after the sandbox stops serving, which is why that last push is an optimisation rather than a promise: if the pod is killed outright you lose an interval, not the session. A push is skipped when nothing changed, so an idle sandbox costs a directory walk rather than an upload.
 
 What it is not:
 
