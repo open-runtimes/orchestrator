@@ -367,3 +367,15 @@ func TestTruncateDetail(t *testing.T) {
 		}
 	}
 }
+
+// The daemon reports a time it never set as the zero year; that must not
+// become a window starting in year 1.
+func TestSidecarWindow(t *testing.T) {
+	started, finished := sidecarWindow("2026-12-15T07:43:27.1234Z", "0001-01-01T00:00:00Z")
+	if started.IsZero() || started.Nanosecond() != 123400000 {
+		t.Errorf("startedAt = %v, want 07:43:27.1234", started)
+	}
+	if !finished.IsZero() {
+		t.Errorf("finishedAt = %v, want zero for an unset time", finished)
+	}
+}

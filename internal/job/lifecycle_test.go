@@ -129,6 +129,22 @@ func TestEmitCallback_Completed_EmitsCompleteEvent(t *testing.T) {
 	}
 }
 
+func TestEmitCallback_Completed_CarriesWorkingWindow(t *testing.T) {
+	em := &CallbackEmitter{}
+	var captured []*CallbackEnvelope
+	em.Register(func(e *CallbackEnvelope) { captured = append(captured, e) })
+
+	started := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
+	EmitCallback(em, "job-1", "", "alpine", &CallbackDest{URL: "http://example.com/cb"}, Completed{StartedAt: started, FinishedAt: started.Add(16 * time.Second)})
+
+	if len(captured) != 1 {
+		t.Fatalf("want one complete event, got %v", captured)
+	}
+	if got := testutil.WireData(t, captured[0].Payload)["durationSeconds"]; got != 16.0 {
+		t.Errorf("durationSeconds = %v, want 16", got)
+	}
+}
+
 func TestEmitCallback_Completed_NilDest_NoEmit(t *testing.T) {
 	em := &CallbackEmitter{}
 	var captured []*CallbackEnvelope

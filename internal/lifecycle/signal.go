@@ -49,7 +49,16 @@ type Failed struct {
 
 // Completed is emitted when all work for the workload has finished, including
 // post-exit processing (e.g. post-job artifacts). Always follows Exited.
-type Completed struct{}
+//
+// StartedAt and FinishedAt bound the workload's whole working window as the
+// backend recorded it: from the start of pre-run preparation (input
+// artifacts) to the end of post-exit processing. Unlike Exited.Duration,
+// which covers the workload container alone, this is the span a consumer
+// pays compute for. Either is zero when the backend cannot attest to it.
+type Completed struct {
+	StartedAt  time.Time
+	FinishedAt time.Time
+}
 
 // LogLine is emitted for each batch of stdout/stderr lines from the workload.
 type LogLine struct {

@@ -4,6 +4,7 @@ import (
 	"orchestrator/internal/testutil"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 )
 
@@ -117,6 +118,44 @@ func TestBuildArtifactEventOmitsAbsentOptionalFields(t *testing.T) {
 	}
 }
 
+// The complete callback carries the job's working window, so a subscriber can
+// bill input preparation and output upload along with the worker's own run.
+func TestCompleteEventCarriesWorkingWindow(t *testing.T) {
+	started := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
+	finished := started.Add(15 * time.Second)
+
+	data := testutil.WireData(t, CompleteEvent("job-1", "", nil, started, finished))
+
+	if data["startedAt"] != "2026-12-15T07:43:27Z" || data["finishedAt"] != "2026-12-15T07:43:42Z" {
+		t.Errorf("window = %v → %v, want 07:43:27Z → 07:43:42Z", data["startedAt"], data["finishedAt"])
+	}
+	if data["durationSeconds"] != 15.0 {
+		t.Errorf("durationSeconds = %v, want 15", data["durationSeconds"])
+	}
+}
+
+// An unknown bound is left out rather than sent as the zero time, and with it
+// the duration, so a subscriber never bills from 0001-01-01.
+func TestCompleteEventOmitsUnknownWindow(t *testing.T) {
+	finished := time.Date(2026, 12, 15, 7, 43, 42, 0, time.UTC)
+
+	for name, tc := range map[string]struct{ started, finished time.Time }{
+		"no window":           {},
+		"no start":            {finished: finished},
+		"finish before start": {started: finished, finished: finished.Add(-time.Second)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := testutil.WireData(t, CompleteEvent("job-1", "", nil, tc.started, tc.finished))
+			if _, ok := data["durationSeconds"]; ok {
+				t.Errorf("durationSeconds = %v, want it omitted", data["durationSeconds"])
+			}
+			if _, ok := data["startedAt"]; ok && tc.started.IsZero() {
+				t.Errorf("startedAt = %v, want it omitted", data["startedAt"])
+			}
+		})
+	}
+}
+
 // exit and complete happen once per run, so their ids are stable for a run: the
 // same event sent twice (a takeover re-sending what the previous leader may
 // have delivered) carries the same id, and a consumer can drop the repeat.
@@ -124,7 +163,7 @@ func TestTerminalEventIDsAreStablePerRun(t *testing.T) {
 	if a, b := ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1), ExitEvent("job-1", "pod-a", nil, 0, "", "alpine", 1); a.ID != b.ID || a.ID != "job-1-pod-a-exit" {
 		t.Errorf("exit ids = %q, %q, want both job-1-pod-a-exit", a.ID, b.ID)
 	}
-	if a, b := CompleteEvent("job-1", "pod-a", nil), CompleteEvent("job-1", "pod-a", nil); a.ID != b.ID || a.ID != "job-1-pod-a-complete" {
+	if a, b := CompleteEvent("job-1", "pod-a", nil, time.Time{}, time.Time{}), CompleteEvent("job-1", "pod-a", nil, time.Time{}, time.Time{}); a.ID != b.ID || a.ID != "job-1-pod-a-complete" {
 		t.Errorf("complete ids = %q, %q, want both job-1-pod-a-complete", a.ID, b.ID)
 	}
 }
