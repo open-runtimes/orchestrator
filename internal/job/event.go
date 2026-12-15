@@ -47,9 +47,15 @@ type StartData struct {
 	Meta  map[string]string `json:"meta"`
 }
 
+// CompleteData's window fields are omitted, never zero, when the backend could
+// not determine them: a subscriber falls back to its own clock rather than
+// reading 1970 or a zero-length job.
 type CompleteData struct {
-	JobID string            `json:"jobId"`
-	Meta  map[string]string `json:"meta"`
+	JobID           string            `json:"jobId"`
+	Meta            map[string]string `json:"meta"`
+	StartedAt       *time.Time        `json:"startedAt,omitempty"`
+	FinishedAt      *time.Time        `json:"finishedAt,omitempty"`
+	DurationSeconds *float64          `json:"durationSeconds,omitempty"`
 }
 
 type LogData struct {
@@ -96,8 +102,24 @@ func StartEvent(jobID string, meta map[string]string) *cloudevent.Event {
 }
 
 // CompleteEvent is emitted after post-job artifacts have been processed.
-func CompleteEvent(jobID string, meta map[string]string) *cloudevent.Event {
-	return newEvent(jobID, CallbackTypeComplete, CompleteData{JobID: jobID, Meta: meta})
+// startedAt and finishedAt are the job's working window (see
+// lifecycle.Completed); each is sent only when known, and the duration only
+// when both are and they are in order.
+func CompleteEvent(jobID string, meta map[string]string, startedAt, finishedAt time.Time) *cloudevent.Event {
+	data := CompleteData{JobID: jobID, Meta: meta}
+	if !startedAt.IsZero() {
+		start := startedAt.UTC()
+		data.StartedAt = &start
+	}
+	if !finishedAt.IsZero() {
+		finish := finishedAt.UTC()
+		data.FinishedAt = &finish
+	}
+	if data.StartedAt != nil && data.FinishedAt != nil && !finishedAt.Before(startedAt) {
+		seconds := finishedAt.Sub(startedAt).Seconds()
+		data.DurationSeconds = &seconds
+	}
+	return newEvent(jobID, CallbackTypeComplete, data)
 }
 
 func LogEvent(jobID string, meta map[string]string, lines []string, stream string) *cloudevent.Event {

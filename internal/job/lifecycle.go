@@ -36,7 +36,7 @@ func EmitCallback(em *CallbackEmitter, jobID, image string, dest *CallbackDest, 
 	case Failed:
 		event = ExitEvent(jobID, dest.Meta, -1, ev.Reason, image, 0)
 	case Completed:
-		event = CompleteEvent(jobID, dest.Meta)
+		event = CompleteEvent(jobID, dest.Meta, ev.StartedAt, ev.FinishedAt)
 	case LogLine:
 		event = LogEvent(jobID, dest.Meta, ev.Lines, ev.Stream)
 	default:

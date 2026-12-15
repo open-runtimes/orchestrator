@@ -4,6 +4,7 @@ import (
 	"orchestrator/internal/testutil"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 )
 
@@ -114,5 +115,43 @@ func TestBuildArtifactEventOmitsAbsentOptionalFields(t *testing.T) {
 	}
 	if data["jobId"] != "job-1" {
 		t.Errorf("jobId = %v, want job-1", data["jobId"])
+	}
+}
+
+// The complete callback carries the job's working window, so a subscriber can
+// bill input preparation and output upload along with the worker's own run.
+func TestCompleteEventCarriesWorkingWindow(t *testing.T) {
+	started := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
+	finished := started.Add(15 * time.Second)
+
+	data := testutil.WireData(t, CompleteEvent("job-1", nil, started, finished))
+
+	if data["startedAt"] != "2026-12-15T07:43:27Z" || data["finishedAt"] != "2026-12-15T07:43:42Z" {
+		t.Errorf("window = %v → %v, want 07:43:27Z → 07:43:42Z", data["startedAt"], data["finishedAt"])
+	}
+	if data["durationSeconds"] != 15.0 {
+		t.Errorf("durationSeconds = %v, want 15", data["durationSeconds"])
+	}
+}
+
+// An unknown bound is left out rather than sent as the zero time, and with it
+// the duration, so a subscriber never bills from 0001-01-01.
+func TestCompleteEventOmitsUnknownWindow(t *testing.T) {
+	finished := time.Date(2026, 12, 15, 7, 43, 42, 0, time.UTC)
+
+	for name, tc := range map[string]struct{ started, finished time.Time }{
+		"no window":           {},
+		"no start":            {finished: finished},
+		"finish before start": {started: finished, finished: finished.Add(-time.Second)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := testutil.WireData(t, CompleteEvent("job-1", nil, tc.started, tc.finished))
+			if _, ok := data["durationSeconds"]; ok {
+				t.Errorf("durationSeconds = %v, want it omitted", data["durationSeconds"])
+			}
+			if _, ok := data["startedAt"]; ok && tc.started.IsZero() {
+				t.Errorf("startedAt = %v, want it omitted", data["startedAt"])
+			}
+		})
 	}
 }

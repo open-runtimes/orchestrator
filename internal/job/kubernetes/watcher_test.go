@@ -187,6 +187,72 @@ func TestJobTracker_OOMKilledWorker_ExitCarriesReason(t *testing.T) {
 	}
 }
 
+// The complete callback spans the pod's working window — input download to the
+// end of the output upload — not just the worker, whose run alone is what the
+// exit callback reports. Timings are those of a real fra1 build job.
+func TestJobTracker_CompleteCarriesPodWorkingWindow(t *testing.T) {
+	t.Parallel()
+	capture, w := newTrackerFixture(t)
+
+	var complete map[string]any
+	w.emitter.Register(func(e *job.CallbackEnvelope) {
+		if e.Payload.Type == job.CallbackTypeComplete {
+			complete = testutil.WireData(t, e.Payload)
+		}
+	})
+
+	tr := newJobTracker(w, &watchConfig{
+		jobID: "windowed-job",
+		image: "openruntimes/node:v5-22",
+		dest:  &job.CallbackDest{URL: "https://cb.example"},
+	})
+
+	preStart := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
+	workerStart := preStart.Add(2 * time.Second)
+	workerEnd := workerStart.Add(4 * time.Second)
+	uploadEnd := workerEnd.Add(9 * time.Second)
+
+	tr.handleUpdate(t.Context(), podWithWorkerRunning())
+	tr.handleUpdate(t.Context(), podWithWorkerTerminated(0, corev1.PodRunning))
+
+	pod := podWithWorkerTerminated(0, corev1.PodSucceeded)
+	pod.Status.ContainerStatuses[0].State.Terminated.StartedAt = metav1.NewTime(workerStart)
+	pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.NewTime(workerEnd)
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{
+		terminatedStatus(ContainerArtifactPre, preStart, workerStart),
+		terminatedStatus(ContainerSidecar, preStart.Add(time.Second), uploadEnd),
+	}
+	tr.handleUpdate(t.Context(), pod)
+
+	if complete == nil {
+		t.Fatalf("no complete callback, got %v", capture.types())
+	}
+	if complete["startedAt"] != "2026-12-15T07:43:27Z" || complete["finishedAt"] != "2026-12-15T07:43:42Z" {
+		t.Errorf("window = %v → %v, want artifact-pre start → sidecar exit", complete["startedAt"], complete["finishedAt"])
+	}
+	if complete["durationSeconds"] != 15.0 {
+		t.Errorf("durationSeconds = %v, want 15 (not the worker's 4)", complete["durationSeconds"])
+	}
+}
+
+// A pod whose sidecar never recorded an exit still reports when its last
+// container stopped, rather than no end at all.
+func TestWorkingWindow_FallsBackToLatestContainerExit(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 15, 7, 43, 27, 0, time.UTC)
+	pod := podWithWorkerTerminated(1, corev1.PodFailed)
+	pod.Status.ContainerStatuses[0].State.Terminated.FinishedAt = metav1.NewTime(start.Add(8 * time.Second))
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{
+		terminatedStatus(ContainerArtifactPre, start, start.Add(2*time.Second)),
+		{Name: ContainerSidecar},
+	}
+
+	startedAt, finishedAt := workingWindow(pod)
+	if !startedAt.Equal(start) || !finishedAt.Equal(start.Add(8*time.Second)) {
+		t.Errorf("window = %v → %v, want %v → %v", startedAt, finishedAt, start, start.Add(8*time.Second))
+	}
+}
+
 // --- helpers ---
 
 type eventCapture struct {
@@ -272,6 +338,18 @@ func podWithWorkerTerminated(exitCode int32, phase corev1.PodPhase) *corev1.Pod 
 						},
 					},
 				},
+			},
+		},
+	}
+}
+
+func terminatedStatus(name string, started, finished time.Time) corev1.ContainerStatus {
+	return corev1.ContainerStatus{
+		Name: name,
+		State: corev1.ContainerState{
+			Terminated: &corev1.ContainerStateTerminated{
+				StartedAt:  metav1.NewTime(started),
+				FinishedAt: metav1.NewTime(finished),
 			},
 		},
 	}
