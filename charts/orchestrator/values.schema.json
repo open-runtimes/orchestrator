@@ -509,6 +509,9 @@
               "minimum": 1,
               "maximum": 65535
             },
+            "forwarded": {
+              "type": "boolean"
+            },
             "httpRoute": {
               "type": "object",
               "additionalProperties": false,
@@ -521,6 +524,21 @@
                   "items": {
                     "type": "object"
                   }
+                },
+                "filters": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "networkPolicy": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "gatewayNamespace": {
+                  "type": "string"
                 }
               }
             }

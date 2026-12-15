@@ -462,12 +462,29 @@ sandbox:
     scheme: https
     # The proxy's preview listener port.
     port: 8082
+    # Put edge in front of preview hosts. The gateway asks edge (ForwardAuth)
+    # whether a host is a port exposed through the API, and forwards the token
+    # and port edge resolved as X-Sandbox-Token / X-Sandbox-Port. Hosts are then
+    # edge's rule domains ({unique}-{port}.{domain}) and the p- grammar above is
+    # no longer served: only exposed ports are reachable. Needs
+    # httpRoute.filters to name that ForwardAuth. The chart then admits the
+    # preview port from networkPolicy.gatewayNamespace only, because the
+    # headers are the credential.
+    forwarded: false
     # One wildcard HTTPRoute for *.{preview.domain}.
     httpRoute:
       enabled: true
       # Gateways to attach it to. Empty = the chart's gateway; point it at a
       # public one, with a wildcard certificate for the domain.
       parentRefs: []
+      # Filters on the route's rule, verbatim: with forwarded, an ExtensionRef
+      # to the gateway's ForwardAuth middleware, e.g.
+      #   - type: ExtensionRef
+      #     extensionRef: {group: traefik.io, kind: Middleware, name: sandbox-access}
+      filters: []
+    networkPolicy:
+      # Namespace the gateway controller pods run in (forwarded only).
+      gatewayNamespace: traefik-system
   # Operator-only warm sandbox shapes, matched transparently against complete
   # requests: {id, image, port, cpu, memory, size, runtimeClass, mounts}.
   # Untrusted code is the expected workload, so set runtimeClass: gvisor (or

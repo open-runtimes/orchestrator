@@ -12,6 +12,9 @@
 {{- if and $preview (not .Values.sandbox.proxy.enabled) }}
 {{- fail "sandbox.preview.domain requires sandbox.proxy.enabled: the proxy serves the preview listener" }}
 {{- end }}
+{{- if and $preview .Values.sandbox.preview.forwarded .Values.sandbox.preview.httpRoute.enabled (empty .Values.sandbox.preview.httpRoute.filters) }}
+{{- fail "sandbox.preview.forwarded requires sandbox.preview.httpRoute.filters: without the ForwardAuth filter nothing sets the headers the proxy routes by" }}
+{{- end }}
 {{ include "orchestrator.component" (merge (dict
   "container" "sandbox-service"
   "ports" (list (dict "name" "service" "port" .Values.sandbox.service.port) (dict "name" "internal" "port" 8082))
@@ -84,6 +87,42 @@ spec:
     - backendRefs:
         - name: {{ include "orchestrator.componentName" $p }}
           port: {{ .Values.sandbox.preview.port }}
+      {{- with .Values.sandbox.preview.httpRoute.filters }}
+      filters:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- if and $preview .Values.sandbox.preview.forwarded }}
+---
+# Behind edge the preview port trusts X-Sandbox-Token / X-Sandbox-Port, which
+# only the gateway's ForwardAuth may set: admit that port from the gateway
+# alone. The agent and management ports keep their existing reach.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "orchestrator.componentName" $p }}-preview
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "orchestrator.labels" $p | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: sandbox-proxy
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.sandbox.proxy.service.port }}
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.sandbox.preview.networkPolicy.gatewayNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandbox.preview.port }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -136,6 +175,10 @@ spec:
   value: {{ . | quote }}
 - name: PREVIEW_PORT
   value: {{ $.Values.sandbox.preview.port | quote }}
+{{- if $.Values.sandbox.preview.forwarded }}
+- name: SANDBOX_PREVIEW_FORWARDED
+  value: "true"
+{{- end }}
 {{- end }}
 {{- end -}}
 
