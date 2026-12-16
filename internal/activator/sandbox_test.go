@@ -367,6 +367,78 @@ func TestSandboxPreview_NeverReachesTheAgent(t *testing.T) {
 	}
 }
 
+// newTestForwardedProxy wires the preview listener behind edge's ForwardAuth.
+func newTestForwardedProxy(t *testing.T, opts sandboxOpts, objs ...runtime.Object) *SandboxProxy {
+	t.Helper()
+	act := newTestPreviewProxy(t, opts, objs...)
+	act.cfg.Forwarded = true
+	return act
+}
+
+func forwardedRequest(t *testing.T, token, port string) *http.Request {
+	t.Helper()
+	req := sandboxRequest(t, "4b1e9c07d2a35f86e0c1-"+port+".fra.appwrite.space")
+	if token != "" {
+		req.Header.Set(HeaderSandboxToken, token)
+	}
+	if port != "" {
+		req.Header.Set(workload.HeaderPort, port)
+	}
+	return req
+}
+
+// Behind edge the Host is the exposed port's rule domain: the token and port
+// come from the gateway's headers, and the token never reaches the sandbox.
+func TestSandboxForwarded_RoutesByGatewayHeaders(t *testing.T) {
+	var hints, tokens []string
+	ip, port := revisionBackend(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hints = append(hints, r.Header.Get(workload.HeaderPort))
+		tokens = append(tokens, r.Header.Get(HeaderSandboxToken))
+		w.WriteHeader(http.StatusOK)
+	}))
+	act := newTestForwardedProxy(t, sandboxOpts{proxyPort: port, adminPort: port, hold: time.Second}, previewPod(ip))
+
+	rec := httptest.NewRecorder()
+	act.ServeHTTP(rec, forwardedRequest(t, testPreviewToken, "5173"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if len(hints) != 1 || hints[0] != "5173" {
+		t.Errorf("port hint: got %q", hints)
+	}
+	if len(tokens) != 1 || tokens[0] != "" {
+		t.Errorf("the token must be dropped before the sandbox, got %q", tokens)
+	}
+	if got := rec.Header().Get("X-Robots-Tag"); got == "" {
+		t.Error("preview responses must carry X-Robots-Tag")
+	}
+}
+
+// Without the gateway's headers nothing is reachable, a preview host included:
+// behind edge, only a port exposed through the API has a route at all.
+func TestSandboxForwarded_RefusesWithoutGatewayHeaders(t *testing.T) {
+	ip, port := revisionBackend(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the sandbox must not be reached")
+		w.WriteHeader(http.StatusOK)
+	}))
+	act := newTestForwardedProxy(t, sandboxOpts{proxyPort: port, adminPort: port, hold: 50 * time.Millisecond}, previewPod(ip))
+
+	for name, req := range map[string]*http.Request{
+		"preview host":      sandboxRequest(t, "p-"+testPreviewToken+"-5173."+testSandboxDomain),
+		"no token":          forwardedRequest(t, "", "5173"),
+		"no port":           forwardedRequest(t, testPreviewToken, ""),
+		"malformed token":   forwardedRequest(t, "not-a-token", "5173"),
+		"port out of range": forwardedRequest(t, testPreviewToken, "70000"),
+		"agent token":       forwardedRequest(t, testToken, "5173"),
+	} {
+		rec := httptest.NewRecorder()
+		act.ServeHTTP(rec, req)
+		if rec.Code == http.StatusOK {
+			t.Errorf("%s: got 200, want refused", name)
+		}
+	}
+}
+
 // One Docker listener serves both grammars; the prefix picks the proxy.
 func TestSandboxHosts_PrefixPicksTheProxy(t *testing.T) {
 	agent := NewSandboxProxy(nil, SandboxConfig{Domain: testSandboxDomain}, nil)

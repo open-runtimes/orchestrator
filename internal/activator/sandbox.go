@@ -54,7 +54,21 @@ type SandboxConfig struct {
 	// the primary (or the sidecar's own) is refused by the sidecar. Any other
 	// port the sandbox listens on is served.
 	Preview bool
+	// Forwarded makes a preview proxy take the preview token and port from
+	// the request headers the gateway set after asking edge (Traefik
+	// ForwardAuth: HeaderSandboxToken and workload.HeaderPort), not from the
+	// Host. The Host is then edge's rule domain, which a sandbox port has
+	// only while it is exposed through the API, and carries no token at all.
+	// Safe only on a listener nothing reaches but that gateway route: the
+	// headers ARE the credential, and the gateway overwrites whatever the
+	// visitor sent.
+	Forwarded bool
 }
+
+// HeaderSandboxToken carries the preview token edge resolved for an exposed
+// port's host (see SandboxConfig.Forwarded). Dropped before the request is
+// proxied, so the sandbox never sees it.
+const HeaderSandboxToken = "X-Sandbox-Token"
 
 // SandboxTargets resolves a capability token to the address serving that
 // sandbox, or nil when nothing serves it (yet, or ever). The seam is what makes
@@ -168,7 +182,7 @@ func (t *PodTargets) Target(ctx context.Context, token string) (*url.URL, error)
 // and never logged or echoed: it is the credential, so an error body says only
 // that nothing answers there.
 func (a *SandboxProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token, port, ok := a.addr.Resolve(r.Host)
+	token, port, ok := a.resolve(r)
 	if !ok || (a.cfg.Preview && port == "") {
 		http.Error(w, "not a sandbox host", http.StatusNotFound)
 		return
@@ -189,6 +203,21 @@ func (a *SandboxProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(workload.HeaderPort, port)
 	}
 	a.broker.sync(w, r, token, r.Host, a.cfg.Hold, sandboxCapacity{targets: a.targets, token: token})
+}
+
+// resolve reads which sandbox, and which of its ports, a request is for: from
+// the gateway's headers when Forwarded, otherwise from the Host.
+func (a *SandboxProxy) resolve(r *http.Request) (token, port string, ok bool) {
+	if !a.cfg.Forwarded {
+		return a.addr.Resolve(r.Host)
+	}
+	token = r.Header.Get(HeaderSandboxToken)
+	port = r.Header.Get(workload.HeaderPort)
+	r.Header.Del(HeaderSandboxToken)
+	if !sandbox.IsToken(token) || !sandbox.IsPort(port) {
+		return "", "", false
+	}
+	return token, port, true
 }
 
 // Matches reports whether this host addresses a sandbox. Used where one listener

@@ -137,7 +137,7 @@ func (a Addressing) Resolve(hostport string) (token, port string, ok bool) {
 	}
 	// A hyphen only names a port when what follows is one, so a token holding a
 	// hyphen (or a trailing word) is not mistaken for an extra port.
-	if base, suffix, cut := strings.Cut(rest, "-"); cut && isPort(suffix) {
+	if base, suffix, cut := strings.Cut(rest, "-"); cut && IsPort(suffix) {
 		return base, suffix, true
 	}
 	return rest, "", true
@@ -182,7 +182,8 @@ func stripPort(hostport string) string {
 }
 
 // isPort reports whether s is a plausible port number.
-func isPort(s string) bool {
+// IsPort reports whether s names a TCP port a sandbox may serve (1-65535).
+func IsPort(s string) bool {
 	n, err := strconv.Atoi(s)
 	return err == nil && n > 0 && n <= 65535
 }

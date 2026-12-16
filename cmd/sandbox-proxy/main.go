@@ -86,7 +86,14 @@ func run(ctx context.Context) error {
 	// exposes it to the internet can never reach the agent listener above. It
 	// resolves preview tokens only, and only hosts that name a port, which the
 	// sidecar refuses when it is the sandbox's primary (agent) port or its own.
+	//
+	// With SANDBOX_PREVIEW_FORWARDED the listener sits behind edge: the gateway
+	// asks edge whether the host is an exposed port (ForwardAuth) and passes the
+	// token and port it resolved as headers, so only ports exposed through the
+	// API are reachable. That is only safe while nothing but the gateway can
+	// reach this port; the chart's NetworkPolicy holds it to that.
 	if domain := config.GetEnv("SANDBOX_PREVIEW_DOMAIN", ""); domain != "" {
+		forwarded := config.GetBoolEnv("SANDBOX_PREVIEW_FORWARDED", false)
 		previews := activator.NewPodTargets(client, activator.PodTargetsConfig{
 			Namespace:  config.GetEnv("KUBE_NAMESPACE", "orchestrator"),
 			ManagedBy:  sandboxkubernetes.ManagedByValue,
@@ -99,10 +106,11 @@ func run(ctx context.Context) error {
 			Addr: ":" + config.GetEnv("PREVIEW_PORT", "8082"),
 			Handler: activator.NewSandboxProxy(previews, activator.SandboxConfig{
 				Domain: domain, Hold: hold, Preview: true,
+				Forwarded: forwarded,
 			}, metrics),
 			ReadHeaderTimeout: 10 * time.Second,
 		})
-		slog.Info("Preview listener enabled", "domain", domain)
+		slog.Info("Preview listener enabled", "domain", domain, "forwarded", forwarded)
 	}
 
 	mgmt := http.NewServeMux()

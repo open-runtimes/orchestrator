@@ -324,6 +324,12 @@ To share a dev server, configure a **preview domain** (`SANDBOX_PREVIEW_DOMAIN`,
 
 Traffic on a preview URL counts as activity for the idle timeout, like any other request.
 
+#### Previews behind a gateway check
+
+The `p-` URL is reachable by anyone holding it, for every port the sandbox listens on. To publish only the ports a user chose, put a check in front of the preview listener (`SANDBOX_PREVIEW_FORWARDED=true`, chart `sandbox.preview.forwarded`). The gateway asks an auth service (Traefik ForwardAuth) about each request's host. The service answers with the sandbox's preview token in `X-Sandbox-Token` and the port in `X-Sandbox-Port`, and the gateway copies both onto the request, replacing whatever the visitor sent. The proxy then routes by those two headers instead of the host and drops the token before the request reaches the sandbox. A request without both, a `p-` host included, is `404`. The host is the auth service's to choose: Appwrite's edge, for example, answers only for `{unique}-{port}.{domain}` hosts minted when a port is exposed through its API.
+
+The headers are the credential, so the chart requires `sandbox.preview.httpRoute.filters` (the ForwardAuth middleware) and admits the preview port from `sandbox.preview.networkPolicy.gatewayNamespace` alone. Use the preview token and preview label as before: the primary port and the sidecar's ports stay refused.
+
 WebSocket traffic (terminals, LSP) upgrades cleanly through the proxy. Create those sandboxes with `"timeoutSeconds": 0` — the per-request bound applies to an upgraded connection like any other request, so at the default it would cut the session after five minutes. `0` removes the bound for that sandbox. The same bound decides how long a rolling restart waits for that session before giving up on it, capped by the pod's `PROXY_MAX_DRAIN_SECONDS`.
 
 ## Persistence
