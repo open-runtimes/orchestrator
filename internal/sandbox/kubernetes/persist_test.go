@@ -369,3 +369,77 @@ func TestIdle_DefaultActionDeletesWithoutSaving(t *testing.T) {
 		t.Fatalf("end callback id: got %q", event.Data.ID)
 	}
 }
+
+func TestSave_CapturesAndKeepsTheSandboxRunning(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, events := persistOrchestrator(t)
+	if _, err := o.Create(t.Context(), persistentRequest(cb)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	saved, err := o.Save(t.Context(), "agent")
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if saved.ETag != "etag-10.0.0.1" || sidecar.checkpoints != 1 {
+		t.Fatalf("save: got %+v after %d checkpoints, want one checkpoint", saved, sidecar.checkpoints)
+	}
+	if _, err := o.Status(t.Context(), "agent"); err != nil {
+		t.Fatalf("a saved sandbox must keep running: %v", err)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("callback posted for a sandbox that did not end: %+v", event)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSave_RefusesWhatCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	o, _, cb, _ := persistOrchestrator(t)
+	if _, err := o.Save(t.Context(), "missing"); !errors.Is(err, apperrors.ErrNotFound) {
+		t.Fatalf("missing sandbox: want not found, got %v", err)
+	}
+	req := persistentRequest(cb)
+	req.Persist = ""
+	req.IdleAction = ""
+	if _, err := o.Create(t.Context(), req); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := o.Save(t.Context(), "agent"); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("not persistent: want conflict, got %v", err)
+	}
+}
+
+func TestSave_RefusedWhileAStopSaves(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, _ := persistOrchestrator(t)
+	if _, err := o.Create(t.Context(), persistentRequest(cb)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	o.saving.Store("agent", struct{}{})
+
+	if _, err := o.Save(t.Context(), "agent"); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("want conflict while another capture runs, got %v", err)
+	}
+	if sidecar.checkpoints != 0 {
+		t.Fatalf("checkpointed %d times while a stop was saving", sidecar.checkpoints)
+	}
+}
+
+func TestStopNoWait_RefusedWhileASaveRuns(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, _ := persistOrchestrator(t)
+	if _, err := o.Create(t.Context(), persistentRequest(cb)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	o.saving.Store("agent", checkpointing)
+
+	// A checkpoint leaves the sandbox running, so accepting the stop would drop it.
+	if _, err := o.Stop(t.Context(), "agent", false); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("want conflict while a save runs, got %v", err)
+	}
+	if sidecar.saves["10.0.0.1"] != 0 {
+		t.Fatal("a refused stop saved")
+	}
+}

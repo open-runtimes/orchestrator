@@ -208,6 +208,46 @@ func TestPersistSave(t *testing.T) {
 	}
 }
 
+func TestPersistCheckpoint_ReopensTheDataPlane(t *testing.T) {
+	var calls int
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != workload.AgentPersistPath {
+			http.NotFound(w, r)
+			return
+		}
+		calls++
+		_ = json.NewEncoder(w).Encode(workload.Saved{ETag: "abc", Size: 7})
+	}))
+	t.Cleanup(backend.Close)
+	p := persistProxy(t, backend)
+	url := localURL(t, p.AdminAddr(), workload.PersistCheckpointPath)
+
+	// Test for FAILURE: a checkpoint writes over the only copy, so it needs the claim token.
+	if status, _ := postJSON(t, url, "wrong", nil); status != http.StatusUnauthorized {
+		t.Fatalf("checkpoint with bad token: got %d, want 401", status)
+	}
+
+	// Test for SUCCESS
+	status, body := postJSON(t, url, testClaimToken, nil)
+	if status != http.StatusOK || calls != 1 {
+		t.Fatalf("checkpoint: got %d %s after %d calls, want 200 after 1", status, body, calls)
+	}
+	if p.draining.Load() {
+		t.Fatal("data plane left closed after a checkpoint")
+	}
+
+	// A final save closes it for good, and no checkpoint reopens it.
+	if status, _ := postJSON(t, localURL(t, p.AdminAddr(), workload.PersistSavePath), testClaimToken, nil); status != http.StatusOK {
+		t.Fatalf("final save: got %d, want 200", status)
+	}
+	if status, _ := postJSON(t, url, testClaimToken, nil); status != http.StatusConflict {
+		t.Fatalf("checkpoint after the final save: got %d, want 409", status)
+	}
+	if !p.draining.Load() {
+		t.Fatal("a checkpoint reopened a sandbox saved for the last time")
+	}
+}
+
 func TestPersistSaveRelaysAgentFailure(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "disk full", http.StatusInsufficientStorage)

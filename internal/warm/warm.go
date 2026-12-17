@@ -15,9 +15,11 @@ package warm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"orchestrator/internal/apperrors"
 	"orchestrator/internal/claim"
 	"orchestrator/internal/kube"
@@ -669,6 +671,22 @@ func (r recorder) RecordPoolBurst(ctx context.Context, id, policy string) {
 // returns once it is uploaded. The pod keeps running: deleting it is the
 // caller's next step, and a failed save leaves it in place to be retried.
 func (m *Manager) Save(ctx context.Context, pod *corev1.Pod) (*workload.Saved, error) {
+	return m.capture(ctx, pod, m.sc.Save)
+}
+
+// Checkpoint asks a claimed pod's workload for a capture and returns once it
+// is uploaded, leaving the workload serving. A sidecar from before
+// checkpoints refuses it as a conflict.
+func (m *Manager) Checkpoint(ctx context.Context, pod *corev1.Pod) (*workload.Saved, error) {
+	saved, err := m.capture(ctx, pod, m.sc.Checkpoint)
+	var refused *CaptureError
+	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
+		return nil, apperrors.Conflict("sandbox cannot be saved while it runs: its sidecar predates checkpoints, so start it again first")
+	}
+	return saved, err
+}
+
+func (m *Manager) capture(ctx context.Context, pod *corev1.Pod, call func(ctx context.Context, podIP, token string) (*workload.Saved, error)) (*workload.Saved, error) {
 	if pod.Status.PodIP == "" {
 		return nil, apperrors.Conflict("sandbox is not serving yet")
 	}
@@ -676,7 +694,7 @@ func (m *Manager) Save(ctx context.Context, pod *corev1.Pod) (*workload.Saved, e
 	if err != nil {
 		return nil, err
 	}
-	saved, err := m.sc.Save(ctx, pod.Status.PodIP, deriveClaimToken(key, pod.Name))
+	saved, err := call(ctx, pod.Status.PodIP, deriveClaimToken(key, pod.Name))
 	if err != nil {
 		return nil, apperrors.Internal("kubernetes.save", err)
 	}

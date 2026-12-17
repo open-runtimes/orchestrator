@@ -42,3 +42,11 @@ type Orchestrator interface {
 	// Close releases orchestrator resources.
 	Close() error
 }
+
+// Saver is a backend that can save a persistent sandbox's filesystem to its
+// persist destination while it keeps running, which is how a sandbox is
+// forked. Kept apart from Orchestrator so the core lifecycle stays small; a
+// save while the sandbox is stopping is refused.
+type Saver interface {
+	Save(ctx context.Context, id string) (*workload.Saved, error)
+}

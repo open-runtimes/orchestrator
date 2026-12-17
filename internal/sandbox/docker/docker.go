@@ -643,6 +643,11 @@ func (o *Orchestrator) Stop(context.Context, string, bool) (*workload.Saved, err
 	return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
 }
 
+// Save is refused: no sandbox on this backend is persistent.
+func (o *Orchestrator) Save(context.Context, string) (*workload.Saved, error) {
+	return nil, apperrors.Validation("persist", "persistence requires the Kubernetes backend")
+}
+
 // ended posts a sandbox's end callback from its volume's labels.
 func (o *Orchestrator) ended(vol *volume.Volume, reason string) {
 	spec, err := parseSpec(vol.Labels[labelSpec])

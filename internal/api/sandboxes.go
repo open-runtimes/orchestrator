@@ -18,11 +18,16 @@ type sandboxesHandler struct {
 // registerSandboxRoutes mounts the sandbox routes.
 func registerSandboxRoutes(mux *http.ServeMux, auth func(http.Handler) http.Handler, svc *sandbox.Service) {
 	h := &sandboxesHandler{svc: svc}
-	mux.Handle("POST /v1/sandbox", auth(http.HandlerFunc(h.create)))
-	mux.Handle("GET /v1/sandbox", auth(http.HandlerFunc(h.list)))
-	mux.Handle("GET /v1/sandbox/{id}", auth(http.HandlerFunc(h.get)))
-	mux.Handle("DELETE /v1/sandbox/{id}", auth(http.HandlerFunc(h.remove)))
-	mux.Handle("POST /v1/sandbox/{id}/stop", auth(http.HandlerFunc(h.stop)))
+	for pattern, handler := range map[string]http.HandlerFunc{
+		"POST /v1/sandbox":           h.create,
+		"GET /v1/sandbox":            h.list,
+		"GET /v1/sandbox/{id}":       h.get,
+		"DELETE /v1/sandbox/{id}":    h.remove,
+		"POST /v1/sandbox/{id}/stop": h.stop,
+		"POST /v1/sandbox/{id}/save": h.save,
+	} {
+		mux.Handle(pattern, auth(handler))
+	}
 }
 
 // create handles POST /v1/sandbox. Synchronous by design: a claim is
@@ -94,6 +99,19 @@ func (h *sandboxesHandler) stop(w http.ResponseWriter, r *http.Request) {
 	}
 	if !wait {
 		writeJSON(w, http.StatusAccepted, map[string]string{"state": sandbox.StateStopping})
+		return
+	}
+	writeJSON(w, http.StatusOK, saved)
+}
+
+// save handles POST /v1/sandbox/{id}/save: the sandbox's filesystem is saved
+// to its persist destination while it keeps running, and the answer carries
+// what was saved. It is how a sandbox is forked: the persist object then
+// holds its current state for a new sandbox to start from.
+func (h *sandboxesHandler) save(w http.ResponseWriter, r *http.Request) {
+	saved, err := h.svc.Save(r.Context(), r.PathValue("id"))
+	if err != nil {
+		handleServiceError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)

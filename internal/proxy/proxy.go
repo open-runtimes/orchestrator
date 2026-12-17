@@ -66,6 +66,11 @@ type Proxy struct {
 	mounts atomic.Pointer[sidecar.Runner]
 	// persist is the claim's persist object, nil when the sandbox is not kept.
 	persist atomic.Pointer[persistTarget]
+	// saving serializes captures: a checkpoint and a stop's final save must
+	// not run the agent's capture at once. saved is set once a final save
+	// succeeded, after which nothing reopens the data plane.
+	saving sync.Mutex
+	saved  atomic.Bool
 
 	deregisterDelay time.Duration // drainDeregisterDelay; shortened in tests
 	quiesceWait     time.Duration // quiesceWait; shortened in tests
@@ -449,6 +454,7 @@ func (p *Proxy) adminMux() *http.ServeMux {
 		mux.HandleFunc("POST "+workload.PersistPresignPath, p.handlePersistPresign)
 		mux.HandleFunc("POST "+workload.PersistDeltaPresignPath, p.handlePersistDeltaPresign)
 		mux.HandleFunc("POST "+workload.PersistSavePath, p.handlePersistSave)
+		mux.HandleFunc("POST "+workload.PersistCheckpointPath, p.handlePersistCheckpoint)
 	}
 	return mux
 }

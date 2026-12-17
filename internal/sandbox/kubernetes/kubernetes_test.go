@@ -43,6 +43,8 @@ type fakeSidecar struct {
 	// saves counts Save calls by pod IP; saveErr fails them.
 	saves   map[string]int
 	saveErr error
+	// checkpoints counts Checkpoint calls, which also count as saves.
+	checkpoints int
 	// reportClaims makes State answer with the pod's last claim, as a live
 	// sidecar does; without it every claim reads as an abandoned reservation.
 	reportClaims bool
@@ -93,6 +95,13 @@ func (f *fakeSidecar) Requests(_ context.Context, podIP string) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.requests[podIP], nil
+}
+
+func (f *fakeSidecar) Checkpoint(ctx context.Context, podIP, token string) (*workload.Saved, error) {
+	f.mu.Lock()
+	f.checkpoints++
+	f.mu.Unlock()
+	return f.Save(ctx, podIP, token)
 }
 
 func (f *fakeSidecar) Save(_ context.Context, podIP, _ string) (*workload.Saved, error) {

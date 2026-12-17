@@ -99,6 +99,21 @@ func (p *Proxy) presignPersist(w http.ResponseWriter, r *http.Request, delta boo
 // deleting a sandbox it is stopping, with the pod's claim token: a save writes
 // over the sandbox's only copy, so it is not left open to the cluster.
 func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
+	p.capture(w, r, true)
+}
+
+// handlePersistCheckpoint captures the workload as a save does, then reopens
+// the data plane (POST workload.PersistCheckpointPath): the sandbox keeps
+// running, and its persist object holds the state it had, for a fork to
+// start from.
+func (p *Proxy) handlePersistCheckpoint(w http.ResponseWriter, r *http.Request) {
+	p.capture(w, r, false)
+}
+
+// capture runs a save. A final one leaves the data plane closed, since the
+// pod is about to go; any capture that fails, and every checkpoint, reopens
+// it.
+func (p *Proxy) capture(w http.ResponseWriter, r *http.Request, final bool) {
 	if !p.pool.authorized(r) {
 		http.Error(w, "invalid claim token", http.StatusUnauthorized)
 		return
@@ -108,22 +123,29 @@ func (p *Proxy) handlePersistSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this sandbox is not persistent", http.StatusNotFound)
 		return
 	}
+	p.saving.Lock()
+	defer p.saving.Unlock()
+	if p.saved.Load() {
+		http.Error(w, "this sandbox has been saved for the last time", http.StatusConflict)
+		return
+	}
 	// Quiesce first: the capture must be the last state anyone wrote, so the
 	// data plane stops admitting requests and the writes in flight finish
 	// before it runs. Reads are not waited for: a followed stream would hold
-	// every save for the whole wait. A save that fails reopens it, since the
-	// pod is kept.
+	// every save for the whole wait.
 	started := time.Now()
 	p.draining.Store(true)
 	p.awaitIdle(r.Context(), p.quiesceWait)
 	quiesced := time.Since(started)
 	// The caller's deadline bounds the save; a disconnect cancels it.
 	saved, status, err := p.save(r.Context(), target.agent)
-	slog.Info("Sandbox saved", "quiesce", quiesced, "total", time.Since(started), "error", err)
+	slog.Info("Sandbox saved", "final", final, "quiesce", quiesced, "total", time.Since(started), "error", err)
+	if err == nil && final {
+		p.saved.Store(true)
+	} else if !p.closing.Load() {
+		p.draining.Store(false)
+	}
 	if err != nil {
-		if !p.closing.Load() {
-			p.draining.Store(false)
-		}
 		http.Error(w, err.Error(), status)
 		return
 	}

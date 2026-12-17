@@ -164,6 +164,22 @@ func (s *Service) Stop(ctx context.Context, id string, wait bool) (*workload.Sav
 	return saved, nil
 }
 
+// Save captures a persistent sandbox's filesystem to its persist destination
+// and leaves it running. A caller forks the sandbox by saving it, copying the
+// persist object (and its delta), and creating a new sandbox from the copy.
+func (s *Service) Save(ctx context.Context, id string) (*workload.Saved, error) {
+	saver, ok := s.orchestrator.(Saver)
+	if !ok {
+		return nil, apperrors.Validation("persist", "this backend cannot save a running sandbox")
+	}
+	saved, err := saver.Save(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	slog.Info("Sandbox saved", "sandboxId", id, "size", saved.Size)
+	return saved, nil
+}
+
 // validateSource validates the complete pod shape every caller submits. Pools
 // are matched later and never change what the caller asked to run.
 func (s *Service) validateSource(req *Request) error {
