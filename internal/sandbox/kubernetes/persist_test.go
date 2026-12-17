@@ -426,3 +426,20 @@ func TestSave_RefusedWhileAStopSaves(t *testing.T) {
 		t.Fatalf("checkpointed %d times while a stop was saving", sidecar.checkpoints)
 	}
 }
+
+func TestStopNoWait_RefusedWhileASaveRuns(t *testing.T) {
+	t.Parallel()
+	o, sidecar, cb, _ := persistOrchestrator(t)
+	if _, err := o.Create(t.Context(), persistentRequest(cb)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	o.saving.Store("agent", checkpointing)
+
+	// A checkpoint leaves the sandbox running, so accepting the stop would drop it.
+	if _, err := o.Stop(t.Context(), "agent", false); !errors.Is(err, apperrors.ErrConflict) {
+		t.Fatalf("want conflict while a save runs, got %v", err)
+	}
+	if sidecar.saves["10.0.0.1"] != 0 {
+		t.Fatal("a refused stop saved")
+	}
+}

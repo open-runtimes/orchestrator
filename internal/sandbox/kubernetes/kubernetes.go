@@ -419,7 +419,12 @@ func (o *Orchestrator) Stop(ctx context.Context, id string, wait bool) (*workloa
 	if o.spec(&pods[0]).Persist == "" {
 		return nil, apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to stop it")
 	}
-	if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+	if held, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+		// A checkpoint leaves the sandbox running, so a stop that found one
+		// would never happen: refuse it, and let the caller stop it again.
+		if held == checkpointing {
+			return nil, apperrors.Conflict("sandbox " + id + " is being saved: stop it once the save is done")
+		}
 		if wait {
 			return nil, apperrors.Conflict("sandbox " + id + " is already stopping")
 		}
@@ -441,6 +446,9 @@ func (o *Orchestrator) Stop(ctx context.Context, id string, wait bool) (*workloa
 	return nil, nil //nolint:nilnil // accepted: nothing is saved yet, the callback reports it
 }
 
+// checkpointing marks a sandbox in saving whose capture is a Save, not a stop.
+const checkpointing = "checkpoint"
+
 // Save captures a persistent sandbox's filesystem without stopping it: the
 // sidecar quiesces writes, the agent saves, and the data plane reopens. It
 // shares the stop's lock, so a save and a stop never capture at once.
@@ -452,7 +460,7 @@ func (o *Orchestrator) Save(ctx context.Context, id string) (*workload.Saved, er
 	if o.spec(&pods[0]).Persist == "" {
 		return nil, apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to save it")
 	}
-	if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+	if _, busy := o.saving.LoadOrStore(id, checkpointing); busy {
 		return nil, apperrors.Conflict("sandbox " + id + " is already being saved")
 	}
 	defer o.saving.Delete(id)

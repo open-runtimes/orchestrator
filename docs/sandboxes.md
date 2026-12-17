@@ -412,7 +412,7 @@ A persistent sandbox can be forked: a new sandbox starts from its files as they 
 2. **Copy what the source keeps** to the fork's own destination: the `persist` object, its `.delta` when there is one, and for a [layered](#keeping-a-workspace-across-sandboxes) workspace mount its `manifest.json` and the `layers/` it names (layers are content-addressed, so they can be shared or copied as they are). Copy the layers before the manifest.
 3. **Create the fork** with the copies as its `persist` and mount `sync`, as a resume would.
 
-`409` when the sandbox is not persistent, while a stop or another save of it runs, or when its sidecar predates saves (start it again on a current one); `404` when it is gone. A process that keeps writing through the save is not paused, as with a stop, and the agent's background saves may write the `persist` object or its delta again after the save returns: copy them promptly, or accept the later state.
+`409` when the sandbox is not persistent, while a stop or another save of it runs, or when its sidecar predates saves (start it again on a current one); `404` when it is gone; `400` on the Docker backend, which keeps nothing. A stop that arrives while a save runs is refused `409`, waiting or not, rather than accepted and dropped. A process that keeps writing through the save is not paused, as with a stop, and the agent's background saves may write the `persist` object or its delta again after the save returns: copy them promptly, or accept the later state.
 
 ### End callbacks
 

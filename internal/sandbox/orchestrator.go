@@ -36,15 +36,17 @@ type Orchestrator interface {
 	// off the request, reported by the sandbox's end callback.
 	Stop(ctx context.Context, id string, wait bool) (*workload.Saved, error)
 
-	// Save captures a persistent sandbox's filesystem to its persist
-	// destination and returns once it is uploaded, leaving the sandbox
-	// running. A fork reads its starting state from what it saved. A save
-	// while the sandbox is stopping is refused.
-	Save(ctx context.Context, id string) (*workload.Saved, error)
-
 	// Ready checks that the backend is reachable.
 	Ready(ctx context.Context) error
 
 	// Close releases orchestrator resources.
 	Close() error
+}
+
+// Saver is a backend that can save a persistent sandbox's filesystem to its
+// persist destination while it keeps running, which is how a sandbox is
+// forked. Kept apart from Orchestrator so the core lifecycle stays small; a
+// save while the sandbox is stopping is refused.
+type Saver interface {
+	Save(ctx context.Context, id string) (*workload.Saved, error)
 }

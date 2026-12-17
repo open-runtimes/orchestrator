@@ -168,7 +168,11 @@ func (s *Service) Stop(ctx context.Context, id string, wait bool) (*workload.Sav
 // and leaves it running. A caller forks the sandbox by saving it, copying the
 // persist object (and its delta), and creating a new sandbox from the copy.
 func (s *Service) Save(ctx context.Context, id string) (*workload.Saved, error) {
-	saved, err := s.orchestrator.Save(ctx, id)
+	saver, ok := s.orchestrator.(Saver)
+	if !ok {
+		return nil, apperrors.Validation("persist", "this backend cannot save a running sandbox")
+	}
+	saved, err := saver.Save(ctx, id)
 	if err != nil {
 		return nil, err
 	}

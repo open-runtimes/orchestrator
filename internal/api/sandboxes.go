@@ -18,12 +18,16 @@ type sandboxesHandler struct {
 // registerSandboxRoutes mounts the sandbox routes.
 func registerSandboxRoutes(mux *http.ServeMux, auth func(http.Handler) http.Handler, svc *sandbox.Service) {
 	h := &sandboxesHandler{svc: svc}
-	mux.Handle("POST /v1/sandbox", auth(http.HandlerFunc(h.create)))
-	mux.Handle("GET /v1/sandbox", auth(http.HandlerFunc(h.list)))
-	mux.Handle("GET /v1/sandbox/{id}", auth(http.HandlerFunc(h.get)))
-	mux.Handle("DELETE /v1/sandbox/{id}", auth(http.HandlerFunc(h.remove)))
-	mux.Handle("POST /v1/sandbox/{id}/stop", auth(http.HandlerFunc(h.stop)))
-	mux.Handle("POST /v1/sandbox/{id}/save", auth(http.HandlerFunc(h.save)))
+	for pattern, handler := range map[string]http.HandlerFunc{
+		"POST /v1/sandbox":           h.create,
+		"GET /v1/sandbox":            h.list,
+		"GET /v1/sandbox/{id}":       h.get,
+		"DELETE /v1/sandbox/{id}":    h.remove,
+		"POST /v1/sandbox/{id}/stop": h.stop,
+		"POST /v1/sandbox/{id}/save": h.save,
+	} {
+		mux.Handle(pattern, auth(handler))
+	}
 }
 
 // create handles POST /v1/sandbox. Synchronous by design: a claim is
