@@ -36,6 +36,12 @@ type Orchestrator interface {
 	// off the request, reported by the sandbox's end callback.
 	Stop(ctx context.Context, id string, wait bool) (*workload.Saved, error)
 
+	// Save captures a persistent sandbox's filesystem to its persist
+	// destination and returns once it is uploaded, leaving the sandbox
+	// running. A fork reads its starting state from what it saved. A save
+	// while the sandbox is stopping is refused.
+	Save(ctx context.Context, id string) (*workload.Saved, error)
+
 	// Ready checks that the backend is reachable.
 	Ready(ctx context.Context) error
 

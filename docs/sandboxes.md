@@ -29,6 +29,7 @@ One thing to know before anything else: **exec and files are not part of this AP
 | `GET` | `/v1/sandbox/{id}` | One sandbox's status → `200` |
 | `DELETE` | `/v1/sandbox/{id}` | Tear it down → `204` |
 | `POST` | `/v1/sandbox/{id}/stop` | [Stop](#stop-and-resume) it: save its filesystem, then tear it down → `200`; with `?wait=false`, `202` once accepted |
+| `POST` | `/v1/sandbox/{id}/save` | [Save](#forking) its filesystem while it keeps running → `200` |
 
 All of them require `Authorization: Bearer <API key>` when one is configured, and take `Content-Type: application/json` on writes. Unknown fields in a body are rejected rather than ignored, so a typo fails loudly instead of silently creating a sandbox with defaults.
 
@@ -402,6 +403,16 @@ How it works:
 - **`DELETE` does not save**, and nothing deletes the `persist` object or its delta. Their lifetime belongs to the caller.
 
 The agent also saves on its own every few minutes while the sandbox runs, so a node failure costs that interval rather than the session.
+
+### Forking
+
+A persistent sandbox can be forked: a new sandbox starts from its files as they are now, and the two go their own ways. The orchestrator keeps no record of a stopped sandbox, so a fork is three steps the caller takes, of which only the first is the orchestrator's:
+
+1. **Save the source** with `POST /v1/sandbox/{id}/save`. It captures the filesystem as a stop does (the data plane stops taking requests, waits up to 10 seconds for writes in flight, the agent saves, and synced mounts flush) and then reopens, so the source keeps running with its processes. A stopped source needs no save: its `persist` object already holds its files.
+2. **Copy what the source keeps** to the fork's own destination: the `persist` object, its `.delta` when there is one, and for a [layered](#keeping-a-workspace-across-sandboxes) workspace mount its `manifest.json` and the `layers/` it names (layers are content-addressed, so they can be shared or copied as they are). Copy the layers before the manifest.
+3. **Create the fork** with the copies as its `persist` and mount `sync`, as a resume would.
+
+`409` when the sandbox is not persistent, while a stop or another save of it runs, or when its sidecar predates saves (start it again on a current one); `404` when it is gone. A process that keeps writing through the save is not paused, as with a stop, and the agent's background saves may write the `persist` object or its delta again after the save returns: copy them promptly, or accept the later state.
 
 ### End callbacks
 

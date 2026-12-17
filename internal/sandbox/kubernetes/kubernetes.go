@@ -441,6 +441,24 @@ func (o *Orchestrator) Stop(ctx context.Context, id string, wait bool) (*workloa
 	return nil, nil //nolint:nilnil // accepted: nothing is saved yet, the callback reports it
 }
 
+// Save captures a persistent sandbox's filesystem without stopping it: the
+// sidecar quiesces writes, the agent saves, and the data plane reopens. It
+// shares the stop's lock, so a save and a stop never capture at once.
+func (o *Orchestrator) Save(ctx context.Context, id string) (*workload.Saved, error) {
+	pods, err := o.claimed(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if o.spec(&pods[0]).Persist == "" {
+		return nil, apperrors.Conflict("sandbox " + id + " is not persistent: create it with persist to save it")
+	}
+	if _, busy := o.saving.LoadOrStore(id, struct{}{}); busy {
+		return nil, apperrors.Conflict("sandbox " + id + " is already being saved")
+	}
+	defer o.saving.Delete(id)
+	return o.warm.Checkpoint(ctx, &pods[0])
+}
+
 // idle is the idle timeout's teardown: a stop for a sandbox that asked for
 // one, a delete otherwise. The reaper visits claims one at a time, so a stop
 // saves in the background and returns at once; a stop whose save fails keeps

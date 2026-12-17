@@ -15,7 +15,7 @@ import (
 // persistent unless notPersistent is set.
 type stoppingOrchestrator struct {
 	notPersistent    bool
-	stopped, deleted int
+	stopped, deleted, saved int
 }
 
 func (*stoppingOrchestrator) Start(context.Context) error { return nil }
@@ -38,6 +38,13 @@ func (o *stoppingOrchestrator) Stop(_ context.Context, id string, wait bool) (*w
 	if !wait {
 		return nil, nil //nolint:nilnil // accepted, as the backend answers a stop that does not wait
 	}
+	return &workload.Saved{ETag: "etag", Size: 42}, nil
+}
+func (o *stoppingOrchestrator) Save(_ context.Context, id string) (*workload.Saved, error) {
+	if o.notPersistent {
+		return nil, apperrors.Conflict("sandbox " + id + " is not persistent")
+	}
+	o.saved++
 	return &workload.Saved{ETag: "etag", Size: 42}, nil
 }
 func (*stoppingOrchestrator) Ready(context.Context) error { return nil }
@@ -117,5 +124,25 @@ func TestParseSandboxAcceptsPersistence(t *testing.T) {
 	}
 	if req.Persist != "s3://bucket/agent.tar" || req.IdleAction != sandbox.IdleStop || req.PreviewToken == "" || req.Callback == nil || req.Callback.Key != "k" {
 		t.Fatalf("parsed: %+v", req)
+	}
+}
+
+func TestSaveSandbox_SavesWithoutStopping(t *testing.T) {
+	t.Parallel()
+	orch := &stoppingOrchestrator{}
+
+	// Test for SUCCESS
+	rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/save")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: got %d %s, want 200", rec.Code, rec.Body)
+	}
+	if orch.saved != 1 || orch.stopped != 0 || orch.deleted != 0 {
+		t.Fatalf("save: got %d saves, %d stops, %d deletes; want one save only", orch.saved, orch.stopped, orch.deleted)
+	}
+
+	// Test for FAILURE
+	orch.notPersistent = true
+	if rec := serveSandbox(t, orch, http.MethodPost, "/v1/sandbox/agent/save"); rec.Code != http.StatusConflict {
+		t.Fatalf("save not persistent: got %d, want 409", rec.Code)
 	}
 }

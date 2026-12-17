@@ -32,6 +32,9 @@ func (f *fakeOrchestrator) Delete(context.Context, string) error   { return nil 
 func (f *fakeOrchestrator) Stop(context.Context, string, bool) (*workload.Saved, error) {
 	return &workload.Saved{ETag: "etag", Size: 1}, nil
 }
+func (f *fakeOrchestrator) Save(context.Context, string) (*workload.Saved, error) {
+	return &workload.Saved{ETag: "etag", Size: 1}, nil
+}
 func (f *fakeOrchestrator) Ready(context.Context) error { return nil }
 func (f *fakeOrchestrator) Close() error                { return nil }
 

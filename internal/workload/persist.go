@@ -36,6 +36,13 @@ const (
 	// plane calls it before deleting a sandbox it is stopping.
 	PersistSavePath = "/persist/save"
 
+	// PersistCheckpointPath asks for a capture as PersistSavePath does, but
+	// the sandbox keeps running: the data plane is reopened once the upload
+	// is done. The control plane calls it to fork a running sandbox, whose
+	// persist object then holds the state the fork starts from. A sidecar
+	// from before checkpoints answers 404.
+	PersistCheckpointPath = "/persist/checkpoint"
+
 	// AgentPersistPath is the workload contract the sidecar forwards a save
 	// to: POST on the claim's primary port → Saved.
 	AgentPersistPath = "/persist"

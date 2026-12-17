@@ -100,6 +100,10 @@ func (f *fakeSidecar) Requests(_ context.Context, podIP string) (int64, error) {
 	return f.requests[podIP], nil
 }
 
+func (f *fakeSidecar) Checkpoint(_ context.Context, _, _ string) (*workload.Saved, error) {
+	return &workload.Saved{}, nil
+}
+
 func (f *fakeSidecar) Save(_ context.Context, _, _ string) (*workload.Saved, error) {
 	return &workload.Saved{}, nil
 }

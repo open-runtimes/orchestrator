@@ -37,6 +37,9 @@ type Client interface {
 	// its sidecar, authenticated with the pod's bearer token, and waits for
 	// the upload to finish.
 	Save(ctx context.Context, podIP, token string) (*workload.Saved, error)
+	// Checkpoint asks for a capture as Save does, but the workload keeps
+	// serving once it is uploaded.
+	Checkpoint(ctx context.Context, podIP, token string) (*workload.Saved, error)
 }
 
 // saveTimeout bounds a save: a walk of the sandbox's filesystem plus an
@@ -105,9 +108,18 @@ func (c *httpClient) Requests(ctx context.Context, podIP string) (int64, error) 
 }
 
 func (c *httpClient) Save(ctx context.Context, podIP, token string) (*workload.Saved, error) {
+	return c.capture(ctx, podIP, token, workload.PersistSavePath)
+}
+
+func (c *httpClient) Checkpoint(ctx context.Context, podIP, token string) (*workload.Saved, error) {
+	return c.capture(ctx, podIP, token, workload.PersistCheckpointPath)
+}
+
+// capture POSTs one of the sidecar's capture routes and decodes what it saved.
+func (c *httpClient) capture(ctx context.Context, podIP, token, path string) (*workload.Saved, error) {
 	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, adminURL(podIP, workload.PersistSavePath), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, adminURL(podIP, path), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -121,13 +133,23 @@ func (c *httpClient) Save(ctx context.Context, podIP, token string) (*workload.S
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("save: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &CaptureError{Status: resp.StatusCode, Body: strings.TrimSpace(string(body))}
 	}
 	var saved workload.Saved
 	if err := json.NewDecoder(resp.Body).Decode(&saved); err != nil {
 		return nil, fmt.Errorf("save: %w", err)
 	}
 	return &saved, nil
+}
+
+// CaptureError is a capture the sidecar refused or failed, with its status.
+type CaptureError struct {
+	Status int
+	Body   string
+}
+
+func (e *CaptureError) Error() string {
+	return fmt.Sprintf("save: status %d: %s", e.Status, e.Body)
 }
 
 func (c *httpClient) getJSON(ctx context.Context, url string, out any) error {
