@@ -14,7 +14,7 @@ import (
 // stoppingOrchestrator is a backend with one sandbox, "agent", that is
 // persistent unless notPersistent is set.
 type stoppingOrchestrator struct {
-	notPersistent    bool
+	notPersistent           bool
 	stopped, deleted, saved int
 }
 
