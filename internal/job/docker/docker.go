@@ -4,7 +4,6 @@ package docker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"orchestrator/internal/apperrors"
@@ -12,8 +11,6 @@ import (
 	"orchestrator/internal/job"
 	"orchestrator/internal/moby"
 	"os"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -374,36 +371,12 @@ func (o *Orchestrator) createJobContainer(ctx context.Context, req *job.Request,
 		cmd = []string{"/bin/sh", "-c", req.Command}
 	}
 
-	labels := map[string]string{
-		"job.id":      req.ID,
-		"job.type":    "worker",
-		"managed-by":  "jobs-service",
-		"job.timeout": strconv.Itoa(req.TimeoutSeconds), // the deadline survives a restart
-	}
-
-	// Store original callback config as labels so it can be reconstructed
-	// on resume without reading the sidecar's proxy-rewritten env vars.
-	if req.Callback != nil && req.Callback.URL != "" {
-		labels["job.callback.url"] = req.Callback.URL
-		if req.Callback.Key != "" {
-			labels["job.callback.key"] = req.Callback.Key
-		}
-		if len(req.Callback.Events) > 0 {
-			labels["job.callback.events"] = strings.Join(req.Callback.Events, ",")
-		}
-	}
-	if len(req.Meta) > 0 {
-		if metaJSON, err := json.Marshal(req.Meta); err == nil {
-			labels["job.meta"] = string(metaJSON)
-		}
-	}
-
 	containerConfig := &container.Config{
 		Image:      req.Image,
 		Cmd:        cmd,
 		Env:        env,
 		WorkingDir: req.Workspace,
-		Labels:     labels,
+		Labels:     workerLabels(req),
 	}
 
 	volumeMounts, err := moby.Mounts(ctx, o.client, req.Volumes)

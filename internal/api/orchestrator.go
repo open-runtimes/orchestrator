@@ -74,5 +74,6 @@ func withMiddleware(mux *http.ServeMux, metrics *observability.Metrics) http.Han
 	h = metricsMiddleware(metrics, mux)(h)
 	h = loggingMiddleware(h)
 	h = recoveryMiddleware(h)
+	h = requestIDMiddleware(h)
 	return h
 }

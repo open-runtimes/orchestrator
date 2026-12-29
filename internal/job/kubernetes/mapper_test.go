@@ -370,3 +370,36 @@ func TestBuildJob_S3GrantsNotKeys(t *testing.T) {
 		t.Errorf("PRESIGN_ENDPOINT = %q", got)
 	}
 }
+
+func TestBuildJob_LabelsAndRequestID(t *testing.T) {
+	t.Parallel()
+	req := &job.Request{
+		ID:        "job-3",
+		Image:     "alpine:latest",
+		Labels:    map[string]string{"project": "p1", "job.id": "spoof"},
+		RequestID: "req-42",
+	}
+	j := buildJob(req, Config{Namespace: "orchestrator"}, "sidecar:latest")
+
+	for name, labels := range map[string]map[string]string{"job": j.Labels, "pod": j.Spec.Template.Labels} {
+		if labels["job.label.project"] != "p1" {
+			t.Errorf("%s label: got %v", name, labels)
+		}
+		if labels[LabelJobID] != "job-3" || labels[LabelManagedBy] != ManagedByValue {
+			t.Errorf("%s identity labels overwritten: %v", name, labels)
+		}
+	}
+	for name, ann := range map[string]map[string]string{"job": j.Annotations, "pod": j.Spec.Template.Annotations} {
+		if ann[job.LabelRequestID] != "req-42" {
+			t.Errorf("%s request-id annotation: got %v", name, ann)
+		}
+	}
+}
+
+func TestBuildJob_NoRequestIDAnnotationWhenUnset(t *testing.T) {
+	t.Parallel()
+	j := buildJob(&job.Request{ID: "job-4", Image: "alpine"}, Config{Namespace: "orchestrator"}, "sidecar:latest")
+	if _, ok := j.Annotations[job.LabelRequestID]; ok {
+		t.Errorf("unexpected request-id annotation: %v", j.Annotations)
+	}
+}

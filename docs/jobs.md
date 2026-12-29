@@ -31,7 +31,10 @@ POST /v1/jobs
   "timeoutSeconds": 300,
   "workspace": "/workspace",
   "artifacts": [...],
-  "callback": {...}
+  "callback": {...},
+  "labels": {
+    "project": "p1"
+  }
 }
 ```
 
@@ -52,6 +55,22 @@ SIGTERM when the worker exits. The Job deadline still bounds execution and mount
 `placementKey` (optional) sends jobs with the same key to the same few nodes when
 `jobs.workload.pinNodes` is set, so a rebuild finds the images it pulled last time
 ([pinning](operations.md#resource-model)). It is a preference, never a requirement.
+
+`labels` (optional) are set on the job's resources as `job.label.<key>`: Kubernetes
+Job and pod labels, or Docker labels on the worker container. Use them to select and
+group jobs, for example `kubectl get pods -l job.label.project=p1`. Keys and values
+follow Kubernetes label syntax: alphanumeric at both ends, with `-`, `_` and `.`
+allowed in between. A key is at most 53 characters (63 including the prefix), a value
+at most 63, and a job has at most 16 labels. Labels are not included in callbacks; use
+`meta` for values the callback receiver needs.
+
+**Request ID:** every API response carries an `X-Request-Id` header. A caller may send
+its own `X-Request-Id` (up to 128 characters from `A-Z a-z 0-9 . _ : -`) and it is
+kept; otherwise one is generated. The ID appears as `request.id` in the request log
+line and in the log line for a created job, and is recorded on the job as the
+`job.request-id` annotation (Kubernetes Job and pod) or label (Docker worker
+container). When the request has a W3C `traceparent` header, its trace ID is logged as
+`trace.id`.
 
 `timeoutSeconds` (default 1800) also sets the Kubernetes Job's active deadline,
 covering scheduling, setup, and execution. This also bounds mount failures in the

@@ -145,6 +145,40 @@ func callbackDestFromLabels(labels map[string]string) *job.CallbackDest {
 	}
 }
 
+// workerLabels are the worker container's labels: identity, the deadline,
+// the caller's labels and request ID, and the original callback config, so
+// the callback can be reconstructed on resume without reading the sidecar's
+// proxy-rewritten env vars.
+func workerLabels(req *job.Request) map[string]string {
+	labels := req.ResourceLabels()
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels["job.id"] = req.ID
+	labels["job.type"] = "worker"
+	labels["managed-by"] = "jobs-service"
+	labels["job.timeout"] = strconv.Itoa(req.TimeoutSeconds) // the deadline survives a restart
+	if req.RequestID != "" {
+		labels[job.LabelRequestID] = req.RequestID
+	}
+
+	if req.Callback != nil && req.Callback.URL != "" {
+		labels["job.callback.url"] = req.Callback.URL
+		if req.Callback.Key != "" {
+			labels["job.callback.key"] = req.Callback.Key
+		}
+		if len(req.Callback.Events) > 0 {
+			labels["job.callback.events"] = strings.Join(req.Callback.Events, ",")
+		}
+	}
+	if len(req.Meta) > 0 {
+		if metaJSON, err := json.Marshal(req.Meta); err == nil {
+			labels["job.meta"] = string(metaJSON)
+		}
+	}
+	return labels
+}
+
 // sidecarEnv is the job sidecar's environment. It carries what the sidecar
 // needs to run the artifacts and report on them, and nothing about where those
 // reports end up: the callback URL, its signing key and the job's meta stay

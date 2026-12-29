@@ -11,6 +11,21 @@ import (
 	"time"
 )
 
+// requestIDMiddleware gives every request a correlation ID: the caller's
+// X-Request-Id when it is well formed, a fresh one otherwise. The ID rides
+// the request context (job creation records it on the job) and is echoed on
+// the response so a caller that sent none can still quote it.
+func requestIDMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get(observability.RequestIDHeader)
+		if !observability.ValidRequestID(id) {
+			id = observability.NewRequestID()
+		}
+		w.Header().Set(observability.RequestIDHeader, id)
+		next.ServeHTTP(w, r.WithContext(observability.WithRequestID(r.Context(), id)))
+	})
+}
+
 // loggingMiddleware logs HTTP requests
 func loggingMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -25,13 +40,19 @@ func loggingMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Use context-aware logging to include trace_id and span_id
-		slog.InfoContext(r.Context(), "HTTP request",
+		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", wrapped.statusCode,
 			"duration", time.Since(start),
-		)
+		}
+		if id := observability.RequestID(r.Context()); id != "" {
+			attrs = append(attrs, "request.id", id)
+		}
+		if traceID := observability.TraceID(r.Header.Get("Traceparent")); traceID != "" {
+			attrs = append(attrs, "trace.id", traceID)
+		}
+		slog.InfoContext(r.Context(), "HTTP request", attrs...)
 	})
 }
 
@@ -144,7 +165,8 @@ func cORSMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-Id")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id")
 
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)

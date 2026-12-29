@@ -418,3 +418,49 @@ func TestUnmarshalArtifact(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_Labels(t *testing.T) {
+	t.Parallel()
+	svc := &Service{}
+	tooMany := map[string]string{}
+	for i := range maxLabelEntries + 1 {
+		tooMany["k"+strings.Repeat("x", i)] = "v"
+	}
+
+	tests := []struct {
+		name    string
+		labels  map[string]string
+		wantErr bool
+	}{
+		{"none", nil, false},
+		{"valid", map[string]string{"project": "p1", "resource.type": "functions", "a_b-c": ""}, false},
+		{"longest key", map[string]string{strings.Repeat("k", maxLabelNameLen-len(LabelPrefix)): "v"}, false},
+		{"key too long", map[string]string{strings.Repeat("k", maxLabelNameLen-len(LabelPrefix)+1): "v"}, true},
+		{"empty key", map[string]string{"": "v"}, true},
+		{"key with slash", map[string]string{"example.com/project": "v"}, true},
+		{"key ends with dash", map[string]string{"project-": "v"}, true},
+		{"value too long", map[string]string{"project": strings.Repeat("v", maxLabelValueLen+1)}, true},
+		{"value with space", map[string]string{"project": "a b"}, true},
+		{"too many", tooMany, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := svc.validate(&Request{ID: "job", Image: "alpine", Labels: tt.labels})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestResourceLabels(t *testing.T) {
+	t.Parallel()
+	if got := (&Request{}).ResourceLabels(); got != nil {
+		t.Fatalf("no labels: got %v", got)
+	}
+	got := (&Request{Labels: map[string]string{"project": "p1"}}).ResourceLabels()
+	if len(got) != 1 || got["job.label.project"] != "p1" {
+		t.Fatalf("got %v", got)
+	}
+}
