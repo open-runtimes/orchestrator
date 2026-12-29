@@ -125,10 +125,12 @@ func buildJob(req *job.Request, cfg Config, sidecarImage string) *batchv1.Job {
 		workspaceVolume, agentEnv = mounting.Workspace, mounting.SidecarEnv
 	}
 
-	labels := map[string]string{
-		LabelManagedBy: ManagedByValue,
-		LabelJobID:     req.ID,
+	labels := req.ResourceLabels()
+	if labels == nil {
+		labels = map[string]string{}
 	}
+	labels[LabelManagedBy] = ManagedByValue
+	labels[LabelJobID] = req.ID
 	annotations := jobAnnotations(req)
 
 	ttl := int32(cfg.JobRetention.Seconds())
@@ -287,6 +289,9 @@ func jobAnnotations(req *job.Request) map[string]string {
 		if metaJSON, err := json.Marshal(req.Meta); err == nil {
 			annotations[AnnotationMeta] = string(metaJSON)
 		}
+	}
+	if req.RequestID != "" {
+		annotations[job.LabelRequestID] = req.RequestID
 	}
 	return annotations
 }

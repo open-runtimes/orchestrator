@@ -24,6 +24,9 @@ const (
 	maxMetaKeyLen     = 64
 	maxMetaValueLen   = 256
 	maxMetaEntries    = 32
+	maxLabelEntries   = 16
+	maxLabelNameLen   = 63 // Kubernetes label name limit, prefix included
+	maxLabelValueLen  = 63 // Kubernetes label value limit
 	maxArtifacts      = 64
 	maxVolumes        = 16
 	maxCallbackEvents = 16
@@ -36,6 +39,10 @@ const (
 // rejected: the K8s backend names the Job "job-<id>", which must be a valid
 // DNS-1123 subdomain, and those three forms are not.
 var jobIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*(\.[a-zA-Z0-9][a-zA-Z0-9_-]*)*$`)
+
+// labelPattern is the Kubernetes label name/value syntax: alphanumeric at
+// both ends, with '-', '_' and '.' between. Values may also be empty.
+var labelPattern = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
 
 // Service manages job lifecycle using an orchestrator.
 //
@@ -74,6 +81,13 @@ func (s *Service) Create(ctx context.Context, req *Request) (*Response, error) {
 	}
 
 	logger := slog.With("jobId", req.ID, "image", req.Image)
+	if id := observability.RequestID(ctx); id != "" {
+		req.RequestID = id
+		logger = logger.With("request.id", id)
+	}
+	if len(req.Labels) > 0 {
+		logger = logger.With("labels", req.Labels)
+	}
 
 	if err := s.orchestrator.Run(ctx, req); err != nil {
 		logger.Error("Job failed to start", "error", err)
@@ -175,6 +189,20 @@ func (s *Service) validate(req *Request) error {
 		}
 		if len(v) > maxMetaValueLen {
 			return apperrors.Validation("meta", fmt.Sprintf("metadata value exceeds maximum length of %d", maxMetaValueLen))
+		}
+	}
+
+	// Validate labels. The resource key is LabelPrefix+key, which must stay
+	// within the 63-character Kubernetes label name limit.
+	if len(req.Labels) > maxLabelEntries {
+		return apperrors.Validation("labels", fmt.Sprintf("labels exceed maximum of %d entries", maxLabelEntries))
+	}
+	for k, v := range req.Labels {
+		if len(LabelPrefix+k) > maxLabelNameLen || !labelPattern.MatchString(k) {
+			return apperrors.Validation("labels", fmt.Sprintf("label key %q must be alphanumeric ('-', '_' and '.' allowed inside) and at most %d characters", k, maxLabelNameLen-len(LabelPrefix)))
+		}
+		if len(v) > maxLabelValueLen || (v != "" && !labelPattern.MatchString(v)) {
+			return apperrors.Validation("labels", fmt.Sprintf("label %q value must be empty or alphanumeric ('-', '_' and '.' allowed inside) and at most %d characters", k, maxLabelValueLen))
 		}
 	}
 

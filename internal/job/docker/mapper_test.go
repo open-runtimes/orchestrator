@@ -375,3 +375,33 @@ func TestWatchConfigRunIsTheSidecar(t *testing.T) {
 		t.Errorf("run of a short sidecar id = %q, want it whole", got)
 	}
 }
+
+func TestWorkerLabels(t *testing.T) {
+	t.Parallel()
+	labels := workerLabels(&job.Request{
+		ID:             "job-1",
+		TimeoutSeconds: 60,
+		Labels:         map[string]string{"project": "p1"},
+		RequestID:      "req-42",
+		Meta:           map[string]string{"tenant": "acme"},
+		Callback:       &job.Callback{URL: "https://hooks.example.com/cb"},
+	})
+	want := map[string]string{
+		"job.id":            "job-1",
+		"job.type":          "worker",
+		"managed-by":        "jobs-service",
+		"job.timeout":       "60",
+		"job.label.project": "p1",
+		"job.request-id":    "req-42",
+		"job.callback.url":  "https://hooks.example.com/cb",
+		"job.meta":          `{"tenant":"acme"}`,
+	}
+	for k, v := range want {
+		if labels[k] != v {
+			t.Errorf("label %s: got %q, want %q", k, labels[k], v)
+		}
+	}
+	if len(labels) != len(want) {
+		t.Errorf("unexpected labels: %v", labels)
+	}
+}

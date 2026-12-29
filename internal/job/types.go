@@ -25,11 +25,41 @@ type Request struct {
 	// what a node kept from the last one (images, cached artifacts) is reused.
 	// Soft: a full node never blocks the pod. Empty pins nothing.
 	PlacementKey string `json:"placementKey,omitempty"`
+	// Labels are attached to the job's resources (Kubernetes Job and pod
+	// labels, Docker container labels) as job.label.<key>, so operators can
+	// select and group jobs by what the caller knows about them. Unlike
+	// Meta, they are not echoed in callbacks.
+	Labels map[string]string `json:"labels,omitempty"`
 
 	// ArtifactToken authenticates the sidecar's posts to the internal artifact
 	// endpoint. Set by the Service, never by API clients — json:"-" keeps it
 	// off the wire, so it can't round-trip through the API.
 	ArtifactToken string `json:"-"`
+
+	// RequestID is the correlation ID of the API request that created the
+	// job, recorded on its resources (LabelRequestID). Set by the Service
+	// from the request context, never from the body.
+	RequestID string `json:"-"`
+}
+
+// LabelPrefix namespaces caller-supplied labels on job resources.
+const LabelPrefix = "job.label."
+
+// LabelRequestID is the annotation (Kubernetes) or label (Docker) that
+// records the creating request's correlation ID.
+const LabelRequestID = "job.request-id"
+
+// ResourceLabels returns the caller's labels keyed as they appear on job
+// resources.
+func (r *Request) ResourceLabels() map[string]string {
+	if len(r.Labels) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(r.Labels))
+	for k, v := range r.Labels {
+		out[LabelPrefix+k] = v
+	}
+	return out
 }
 
 // Parse decodes an API request body, rejecting unknown fields — a typo'd

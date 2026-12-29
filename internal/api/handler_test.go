@@ -10,6 +10,7 @@ import (
 	"orchestrator/internal/artifact"
 	"orchestrator/internal/health"
 	"orchestrator/internal/job"
+	"orchestrator/internal/observability"
 	"orchestrator/internal/testutil"
 	"strings"
 	"testing"
@@ -603,5 +604,92 @@ func TestArtifactauthMiddleware(t *testing.T) {
 				t.Errorf("Expected status %d, got %d", tt.want, w.Code)
 			}
 		})
+	}
+}
+
+func TestMiddleware_RequestID(t *testing.T) {
+	t.Parallel()
+	var seen string
+	handler := requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = observability.RequestID(r.Context())
+	}))
+
+	t.Run("keeps a valid caller ID", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
+		req.Header.Set(observability.RequestIDHeader, "req-abc.1")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if seen != "req-abc.1" {
+			t.Errorf("context ID: got %q", seen)
+		}
+		if got := w.Header().Get(observability.RequestIDHeader); got != "req-abc.1" {
+			t.Errorf("response header: got %q", got)
+		}
+	})
+
+	for name, header := range map[string]string{"missing": "", "malformed": "bad id\r\n"} {
+		t.Run(name+" ID is replaced", func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/jobs", nil)
+			if header != "" {
+				req.Header[observability.RequestIDHeader] = []string{header}
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if !observability.ValidRequestID(seen) || seen == header {
+				t.Errorf("context ID: got %q", seen)
+			}
+			if got := w.Header().Get(observability.RequestIDHeader); got != seen {
+				t.Errorf("response header %q does not match context ID %q", got, seen)
+			}
+		})
+	}
+}
+
+// runRecorder is a job.Orchestrator that keeps the request it was asked to run.
+type runRecorder struct {
+	callbackOrchestrator
+	ran *job.Request
+}
+
+func (o *runRecorder) Run(_ context.Context, req *job.Request) error {
+	o.ran = req
+	return nil
+}
+
+func TestHandler_CreateJob_RecordsRequestIDAndLabels(t *testing.T) {
+	t.Parallel()
+	orch := &runRecorder{}
+	h := &Handler{svc: job.NewService(orch, nil, "")}
+	handler := requestIDMiddleware(http.HandlerFunc(h.CreateJob))
+
+	body := `{"id":"job-1","image":"alpine","labels":{"project":"p1","resource-type":"functions"}}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(body))
+	req.Header.Set(observability.RequestIDHeader, "req-42")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if orch.ran == nil {
+		t.Fatal("job was not run")
+	}
+	if orch.ran.RequestID != "req-42" {
+		t.Errorf("RequestID: got %q", orch.ran.RequestID)
+	}
+	if orch.ran.Labels["project"] != "p1" || orch.ran.Labels["resource-type"] != "functions" {
+		t.Errorf("Labels: got %v", orch.ran.Labels)
+	}
+}
+
+func TestHandler_CreateJob_RequestIDNotSettableFromBody(t *testing.T) {
+	t.Parallel()
+	h := &Handler{svc: job.NewService(&runRecorder{}, nil, "")}
+	body := `{"id":"job-1","image":"alpine","requestId":"spoofed"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	h.CreateJob(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown field, got %d", w.Code)
 	}
 }
