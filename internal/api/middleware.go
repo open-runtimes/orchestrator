@@ -49,7 +49,7 @@ func loggingMiddleware(next http.Handler) http.Handler {
 		if id := observability.RequestID(r.Context()); id != "" {
 			attrs = append(attrs, "request.id", id)
 		}
-		if traceID := observability.TraceID(r.Header.Get("traceparent")); traceID != "" {
+		if traceID := observability.TraceID(r.Header.Get("Traceparent")); traceID != "" {
 			attrs = append(attrs, "trace.id", traceID)
 		}
 		slog.InfoContext(r.Context(), "HTTP request", attrs...)
