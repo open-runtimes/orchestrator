@@ -40,18 +40,31 @@ func RequestID(ctx context.Context) string {
 }
 
 // TraceID returns the trace ID from a W3C traceparent header
-// ("00-<32 hex trace id>-<16 hex parent id>-<2 hex flags>"), or "" when the
-// header is missing or malformed. It is only read for logging: the service
-// records no spans, so the value is never propagated or validated beyond
-// its shape.
+// ("<2 hex version>-<32 hex trace id>-<16 hex parent id>-<2 hex flags>"), or
+// "" when the header is missing or malformed. Version 00 has exactly those
+// four fields; a later version may append more, which are ignored. Version
+// ff, and all-zero trace or parent IDs, are invalid. It is only read for
+// logging: the service records no spans, so the value is never propagated.
 func TraceID(traceparent string) string {
 	parts := strings.Split(strings.TrimSpace(traceparent), "-")
-	if len(parts) < 4 || len(parts[0]) != 2 || parts[0] == "ff" || len(parts[1]) != 32 || len(parts[2]) != 16 {
+	if len(parts) < 4 {
 		return ""
 	}
-	traceID := strings.ToLower(parts[1])
-	if strings.Trim(traceID, "0") == "" || strings.Trim(traceID, "0123456789abcdef") != "" {
+	version, traceID, parentID, flags := parts[0], parts[1], parts[2], parts[3]
+	if !isHex(version, 2) || version == "ff" || (version == "00" && len(parts) != 4) {
+		return ""
+	}
+	if !isHex(traceID, 32) || !isHex(parentID, 16) || !isHex(flags, 2) {
+		return ""
+	}
+	if strings.Trim(traceID, "0") == "" || strings.Trim(parentID, "0") == "" {
 		return ""
 	}
 	return traceID
+}
+
+// isHex reports whether s is exactly n lowercase hex digits, as W3C trace
+// context requires.
+func isHex(s string, n int) bool {
+	return len(s) == n && strings.Trim(s, "0123456789abcdef") == ""
 }

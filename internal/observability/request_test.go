@@ -48,8 +48,14 @@ func TestRequestIDContext(t *testing.T) {
 func TestTraceID(t *testing.T) {
 	t.Parallel()
 	for header, want := range map[string]string{
-		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01": "4bf92f3577b34da6a3ce929d0e0e4736",
-		"00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01": "4bf92f3577b34da6a3ce929d0e0e4736",
+		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01":   "4bf92f3577b34da6a3ce929d0e0e4736",
+		"00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01":   "",
+		"00-4bf92f3577b34da6a3ce929d0e0e4736-not-a-parent-zz":       "",
+		"00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01":   "",
+		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-zz":   "",
+		"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-x": "",
+		"01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-x": "4bf92f3577b34da6a3ce929d0e0e4736",
+		"0g-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01":   "",
 		"":        "",
 		"garbage": "",
 		"00-00000000000000000000000000000000-00f067aa0ba902b7-01":  "",
